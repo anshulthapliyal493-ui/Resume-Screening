@@ -309,6 +309,7 @@
 .dimension-list small, .dimension-list p, .dimension-list blockquote { color: var(--muted); font-size: .76rem; line-height: 1.55; overflow-wrap: anywhere; }
 .dimension-list p { margin-top: 4px; }
 .dimension-list blockquote { margin: 6px 0 0; padding-left: 7px; border-left: 2px solid #b9cbd4; color: #394d5b; }
+.ai-review-note { margin: 10px 0; color: var(--muted); font-size: .78rem; line-height: 1.55; }
 .confirmation p { margin-top: 9px; color: var(--muted); line-height: 1.6; }
 .confirmation > div { display: flex; justify-content: end; gap: 7px; margin-top: 15px; }
 .toast-area { position: fixed; bottom: 15px; right: 15px; z-index: 6; }

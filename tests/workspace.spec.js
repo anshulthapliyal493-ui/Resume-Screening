@@ -57,6 +57,19 @@ test("landing navigation, interactive preview, guides, privacy and FAQ", async (
 });
 
 test("example has a radar chart, searchable ranking, details, exports and interview questions", async ({ page }) => {
+  let geminiRequest;
+  await page.route("https://generativelanguage.googleapis.com/**", async route => {
+    geminiRequest = route.request();
+    const criteria = ["Design craft", "User research", "Execution and impact", "Collaboration"];
+    await route.fulfill({
+      json: {
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          summary: "Review the original resume for context.",
+          criteria: criteria.map(criterion => ({ criterion, evidence: [], verify: [] })),
+        }) }] } }],
+      },
+    });
+  });
   await page.goto("/#/example");
   await expect(page.getByRole("img", { name: "Candidate scores compared by criterion" })).toBeVisible();
   await expect(page.locator(".shortlist-list li")).toHaveCount(3);
@@ -69,6 +82,16 @@ test("example has a radar chart, searchable ranking, details, exports and interv
   await page.getByRole("button", { name: "View Jordan Rivera" }).click();
   const panel = page.getByRole("dialog", { name: "Jordan Rivera" });
   await expect(panel.getByText("Matched terms:", { exact: false }).first()).toBeVisible();
+  await panel.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  const reviewForm = page.getByRole("dialog");
+  await reviewForm.getByLabel("Gemini API key").fill("test-key");
+  await reviewForm.getByRole("button", { name: "Send resume for review" }).click();
+  await expect(page.getByText("AI-generated notes may be inaccurate.")).toBeVisible();
+  expect(geminiRequest.headers()["x-goog-api-key"]).toBe("test-key");
+  expect(geminiRequest.postData()).not.toContain("test-key");
+  await page.keyboard.press("Escape");
+  await expect(panel).not.toBeVisible();
+  await page.getByRole("button", { name: "View Jordan Rivera" }).click();
   const resumeDownload = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Download resume" }).click();
   expect((await resumeDownload).suggestedFilename()).toBe("Jordan Rivera.txt");

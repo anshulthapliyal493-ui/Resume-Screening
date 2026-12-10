@@ -7,16 +7,17 @@ import {
   MAX_CRITERIA, MAX_RESUMES, candidateName, evaluate, generateCriteria, guessLanguage, normalize, rankingCsv,
   sampleCriteria, sampleResumes, sampleRole, validateCriteria, validateFile, weightTotal,
 } from "./screening.js";
+import { reviewCandidateWithGemini } from "./gemini.js";
 import { createFileReader } from "./files.js";
 import { GOOGLE_PRODUCTS, projectPath, rolePath, validateProject } from "./hiring.js";
 import { dashboard, projectForm, projectOverview, roleOverview } from "./hiring-view.js";
 import * as db from "./storage.js";
 import { contentPage, escapeHtml as h, exampleRanking, landing, reportText, samplePreview } from "./views.js";
-import { candidateDetails, messagePage, rankingTable, report, wizard } from "./workspace-view.js";
+import { candidateDetails, geminiReviewForm, geminiReviewResult, messagePage, rankingTable, report, wizard } from "./workspace-view.js";
 
 const root = document.querySelector("#app");
 const example = { ...sampleRole, criteria: sampleCriteria, results: exampleRanking };
-const state = { page: "", token: 0, project: null, scope: null, editingProject: null, busy: false, transitioning: false, progress: "", uploadNotice: [], preview: 0, panel: 0, query: "", order: "desc" };
+const state = { page: "", token: 0, project: null, scope: null, editingProject: null, busy: false, transitioning: false, progress: "", uploadNotice: [], preview: 0, panel: 0, query: "", order: "desc", geminiCandidateId: null };
 let saveTimer;
 let saveQueue = Promise.resolve();
 let toast;
@@ -527,8 +528,47 @@ root.addEventListener("submit", event => {
   } else if (event.target.id === "wizard-form") {
     event.preventDefault();
     nextStep();
+  } else if (event.target.id === "gemini-form") {
+    event.preventDefault();
+    submitGeminiReview(event.target);
   }
 });
+
+async function submitGeminiReview(form) {
+  const project = state.project;
+  const candidate = project?.results?.find(item => item.id === state.geminiCandidateId);
+  if (!candidate) {
+    dialog(`<h2>Resume unavailable</h2><p>Reopen the candidate scorecard and try again.</p>`);
+    return;
+  }
+  const keyInput = form.elements.apiKey;
+  let apiKey = keyInput.value;
+  keyInput.value = "";
+  const submit = form.querySelector('button[type="submit"]');
+  const message = form.querySelector("#gemini-message");
+  submit.disabled = true;
+  message.textContent = "Sending resume text to Google Gemini…";
+  message.hidden = false;
+  try {
+    const source = candidate.sample
+      ? sampleResumes.find(item => item.id === candidate.id)
+      : await db.getFile(candidate.id);
+    if (!source?.text) throw new Error("The resume text is no longer available. Reopen the resume step and upload it again.");
+    const review = await reviewCandidateWithGemini({
+      apiKey,
+      role: project,
+      criteria: project.criteria,
+      resumeText: source.text,
+    });
+    if (state.project === project && state.geminiCandidateId === candidate.id) dialog(geminiReviewResult(candidate, review));
+  } catch (error) {
+    submit.disabled = false;
+    message.textContent = error.message || "Gemini could not review this resume. Try again.";
+    message.hidden = false;
+  } finally {
+    apiKey = "";
+  }
+}
 root.addEventListener("dragover", event => {
   const target = event.target.closest("[data-drop]");
   if (!target) return;
@@ -627,7 +667,18 @@ root.addEventListener("click", async event => {
         break;
       case "candidate": {
         const candidate = project.results.find(item => item.id === id);
-        if (candidate) dialog(candidateDetails(project, candidate));
+        if (candidate) {
+          state.geminiCandidateId = candidate.id;
+          dialog(candidateDetails(project, candidate));
+        }
+        break;
+      }
+      case "gemini-assist": {
+        const candidate = project.results.find(item => item.id === id);
+        if (candidate) {
+          state.geminiCandidateId = candidate.id;
+          dialog(geminiReviewForm(candidate));
+        }
         break;
       }
       case "download-csv":

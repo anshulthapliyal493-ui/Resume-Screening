@@ -5,6 +5,7 @@ import {
   rankingCsv, sampleCriteria, sampleResumes, sampleRole, termsFrom, validateCriteria, validateFile,
 } from "../src/screening.js";
 import { parseLegacyDoc } from "../src/legacy-doc.js";
+import { reviewCandidateWithGemini } from "../src/gemini.js";
 import { legacyDoc } from "./fixtures.mjs";
 
 const singleton = [{ name: "Skills", weight: 100, terms: "React, Python" }];
@@ -80,6 +81,48 @@ test("exports escaped CSV and neutralizes spreadsheet formulas", () => {
   assert.match(csv, /Posición/);
   assert.ok(csv.includes('"\'=SUM(""A1"", 2)"'));
   assert.match(csv, /"2.50"/);
+});
+
+test("Gemini review sends evidence-only instructions and validates its structured response", async () => {
+  const criteria = [{ name: "Design", terms: "Figma, accessibility" }];
+  let request;
+  const review = await reviewCandidateWithGemini({
+    apiKey: "test-key",
+    role: { description: "Design role" },
+    criteria,
+    resumeText: "Built accessible interfaces in Figma.",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({
+            summary: "Direct evidence found.",
+            criteria: [{ criterion: "Design", evidence: [
+              { quote: "Built accessible interfaces in Figma.", explanation: "Names the tool and accessibility work." },
+              { quote: "Led a team of 10.", explanation: "No quote should be surfaced without a matching source." },
+            ], verify: [] }],
+          }) }] } }],
+        }),
+      };
+    },
+  });
+  assert.equal(request.options.headers["x-goog-api-key"], "test-key");
+  assert.ok(!request.url.includes("test-key"));
+  const prompt = JSON.parse(request.options.body).contents[0].parts[0].text;
+  assert.match(prompt, /Do not score, rank, recommend, select, or reject/);
+  assert.deepEqual(review.criteria[0].evidence[0].quote, "Built accessible interfaces in Figma.");
+  assert.equal(review.criteria[0].evidence.length, 1);
+});
+
+test("Gemini review rejects failed requests, malformed responses, and oversized resumes", async () => {
+  const input = { apiKey: "test-key", role: {}, criteria: [{ name: "Design", terms: "Figma" }], resumeText: "A resume" };
+  await assert.rejects(() => reviewCandidateWithGemini({ ...input, fetchImpl: async () => ({ ok: false, status: 429 }) }), /HTTP 429/);
+  await assert.rejects(() => reviewCandidateWithGemini({ ...input, resumeText: "x".repeat(30001) }), /up to 30,000 characters/);
+  await assert.rejects(() => reviewCandidateWithGemini({
+    ...input,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }) }),
+  }), /invalid evidence review/);
 });
 
 test("reads compressed and UTF-16 text from a Word 97–2003 piece table", () => {

@@ -157,9 +157,30 @@ export function candidateDetails(project, candidate) {
   const t = reportText(project.language);
   return `<div lang="${h(project.language)}"><div class="modal-head"><div class="candidate-title">${avatar(candidate.name, candidate.rank - 1)}<div><p class="eyebrow">${t("CANDIDATE SCORECARD", "EVALUACIÓN DEL CANDIDATO")}</p><h2>${h(candidate.name)}</h2></div></div><button class="icon-button subtle" data-action="close-dialog" aria-label="${t("Close", "Cerrar")}">${icon("x", 21)}</button></div>
     <div class="candidate-meta"><span>${pill(`${t("Rank", "Posición")} ${candidate.rank}`, "pill-green")} <strong>${score(candidate.score)} / 5</strong></span><button class="button btn-outline" data-action="download-resume" data-id="${h(candidate.id)}">${icon("download", 17)} ${t("Download resume", "Descargar currículum")}</button></div>
+    <p class="ai-review-note">Optional Gemini review finds possible evidence for a human reviewer. It does not change scores or rankings. Use only with permission to share this resume with Google.</p>
+    <button class="button btn-outline" data-action="gemini-assist" data-id="${h(candidate.id)}">Review evidence with Gemini</button>
     <ul class="dimension-list">${candidate.dimensions.map(dimension => `<li><div><h3>${h(dimension.name)}</h3><strong>${score(dimension.score)} / 5</strong></div><small>${dimension.weight}% ${t("weight", "de peso")}</small>
       <p>${dimension.found.length ? `${t("Matched terms", "Términos encontrados")}: ${h(dimension.found.join(", "))}` : t("No matching evidence terms found.", "No se encontraron términos de evidencia.")}</p>
       ${dimension.evidence.map(excerpt => `<blockquote>${h(excerpt)}</blockquote>`).join("")}</li>`).join("")}</ul></div>`;
+}
+
+export function geminiReviewForm(candidate) {
+  return `<div class="modal-head"><div><p class="eyebrow">OPTIONAL AI EVIDENCE REVIEW</p><h2>Review ${h(candidate.name)}'s resume</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="Close">${icon("x", 21)}</button></div>
+    <p class="ai-review-note">The resume text, job description, and scorecard will be sent to Google Gemini for this request. Do not continue unless you are authorized to share them. Gemini will provide evidence notes only; it will not score, rank, or make a hiring recommendation.</p>
+    <form id="gemini-form"><label class="field" for="gemini-api-key">Gemini API key<input id="gemini-api-key" name="apiKey" type="password" autocomplete="off" required></label>
+      <p class="ai-review-note">The key is sent to Google for this request and is not saved in this app. A browser-based key can be seen in your browser’s developer tools; use a restricted key and never enter a key you do not own.</p>
+      <p id="gemini-message" class="form-message" role="status" hidden></p>
+      <div class="wizard-actions"><span></span><button class="button btn-primary" type="submit">Send resume for review</button></div>
+    </form>`;
+}
+
+export function geminiReviewResult(candidate, review) {
+  return `<div class="modal-head"><div><p class="eyebrow">GEMINI EVIDENCE NOTES</p><h2>${h(candidate.name)}</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="Close">${icon("x", 21)}</button></div>
+    <p class="ai-review-note">AI-generated notes may be inaccurate. Verify every quote against the original resume. These notes do not change the score or ranking.</p>
+    <p>${h(review.summary)}</p>
+    <ul class="dimension-list">${review.criteria.map(item => `<li><h3>${h(item.name)}</h3>
+      ${item.evidence.length ? item.evidence.map(evidence => `<blockquote>${h(evidence.quote)}<br><small>${h(evidence.explanation)}</small></blockquote>`).join("") : "<p>No direct supporting quote returned.</p>"}
+      ${item.verify.length ? `<p><strong>Verify:</strong> ${h(item.verify.join(" · "))}</p>` : ""}</li>`).join("")}</ul>`;
 }
 
 export const messagePage = (title, message) => shell(`<section class="workspace-panel empty-state"><span class="empty-icon">${icon("folder", 25)}</span><h1>${h(title)}</h1><p>${h(message)}</p><a class="button btn-primary" href="#/workspace">Back to workspace ${icon("arrow", 16)}</a></section>`);
