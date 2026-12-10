@@ -38,7 +38,7 @@ The **Deploy to GitHub Pages** action runs the unit tests and publishes on pushe
 ## Gemini setup
 
 1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey). For real resumes, use a project with active Cloud Billing and permission to share the data. Google’s [Gemini API terms](https://ai.google.dev/gemini-api/terms) prohibit sending personal, sensitive, or confidential information to the unpaid service.
-2. To try the integration with synthetic data, open **Example** in Fieldnote and choose any candidate. Paste your own key into the Gemini review form. Fieldnote keeps the key in that form only, so you can retry without retyping it.
+2. To try the integration with synthetic data, open **Example** in Fieldnote and choose any candidate. Enter your own key the first time you send a resume for review. Fieldnote remembers it in the same browser profile for future reviews. To clear or replace it, select **Remove saved key** in the review form.
 3. For a key with website restrictions, allow requests from the GitHub Pages origin `https://anshulthapliyal493-ui.github.io` and allow the Generative Language API. Check your project’s usage if the app reports a rate or quota limit.
 
 GitHub Pages serves a static site. The key you enter is sent directly from your browser to Google. Keep shared credentials out of the repository, Actions build, and frontend bundle.

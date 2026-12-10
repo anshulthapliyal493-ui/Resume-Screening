@@ -98,7 +98,8 @@ test("example has a radar chart, searchable ranking, details, exports and interv
   await reviewForm.getByLabel("Gemini API key").fill("test-key");
   await reviewForm.getByRole("button", { name: "Send resume for review" }).click();
   await expect(reviewForm.getByRole("status")).toContainText("quota limit");
-  await expect(reviewForm.getByLabel("Gemini API key")).toHaveValue("test-key");
+  await expect(reviewForm.getByLabel("Gemini API key")).toHaveCount(0);
+  await expect(reviewForm.getByRole("button", { name: "Remove saved key" })).toBeVisible();
   await reviewForm.getByRole("button", { name: "Send resume for review" }).click();
   await expect(page.getByText("AI-generated notes may be inaccurate.")).toBeVisible();
   expect(geminiRequest.headers()["x-goog-api-key"]).toBe("test-key");
@@ -116,6 +117,70 @@ test("example has a radar chart, searchable ranking, details, exports and interv
   const csvDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export CSV" }).click();
   expect((await csvDownload).suggestedFilename()).toBe("Product Designer-ranking.csv");
+});
+
+test("reuses a Gemini key on future visits and lets the reviewer replace or remove it", async ({ page, context }) => {
+  const requestKeys = [];
+  let revokedKey;
+  await context.route("https://generativelanguage.googleapis.com/**", async route => {
+    const key = route.request().headers()["x-goog-api-key"];
+    requestKeys.push(key);
+    if (key === revokedKey) {
+      await route.fulfill({
+        status: 400,
+        json: { error: { details: [{ reason: "API_KEY_INVALID" }] } },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({
+          summary: "Example review.",
+          criteria: [0, 1, 2, 3].map(criterionId => ({ criterionId, evidence: [], verify: [] })),
+        }) }] } }],
+      },
+    });
+  });
+
+  const openReview = async (tab, candidate) => {
+    await tab.getByRole("button", { name: new RegExp(candidate) }).click();
+    await tab.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  };
+  const sendReview = tab => tab.getByRole("button", { name: "Send resume for review" }).click();
+
+  await page.goto("/#/example");
+  await openReview(page, "Avery Morgan");
+  await page.getByLabel("Gemini API key").fill("first-test-key");
+  await sendReview(page);
+  await expect(page.getByText("Example review.")).toBeVisible();
+  await page.close();
+
+  const nextVisit = await context.newPage();
+  await nextVisit.goto("/#/example");
+  await openReview(nextVisit, "Jordan Rivera");
+  await expect(nextVisit.getByLabel("Gemini API key")).toHaveCount(0);
+  expect(requestKeys).toEqual(["first-test-key"]);
+  await sendReview(nextVisit);
+  await expect(nextVisit.getByText("Example review.")).toBeVisible();
+  expect(requestKeys).toEqual(["first-test-key", "first-test-key"]);
+
+  revokedKey = "first-test-key";
+  await nextVisit.getByRole("button", { name: "Back to scorecard" }).click();
+  await nextVisit.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  await sendReview(nextVisit);
+  await expect(nextVisit.getByRole("dialog").getByRole("status")).toContainText("Google rejected the API key");
+  await expect(nextVisit.getByLabel("Gemini API key")).toBeEmpty();
+  await nextVisit.getByLabel("Gemini API key").fill("replacement-test-key");
+  await sendReview(nextVisit);
+  await expect(nextVisit.getByText("Example review.")).toBeVisible();
+  expect(requestKeys).toEqual(["first-test-key", "first-test-key", "first-test-key", "replacement-test-key"]);
+
+  await nextVisit.getByRole("button", { name: "Back to scorecard" }).click();
+  await nextVisit.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  await nextVisit.getByRole("button", { name: "Remove saved key" }).click();
+  await nextVisit.reload();
+  await openReview(nextVisit, "Jordan Rivera");
+  await expect(nextVisit.getByLabel("Gemini API key")).toBeEmpty();
 });
 
 test("persists a real process and its resume across a reload, revises, reruns and deletes it", async ({ page }) => {

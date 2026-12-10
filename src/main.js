@@ -7,7 +7,7 @@ import {
   MAX_CRITERIA, MAX_RESUMES, MAX_RESUME_CHARS, candidateName, evaluate, generateCriteria, guessLanguage, normalize, rankingCsv,
   sampleCriteria, sampleResumes, sampleRole, validateCriteria, validateFile, weightTotal,
 } from "./screening.js";
-import { reviewCandidateWithGemini } from "./gemini.js";
+import { GeminiKeyError, reviewCandidateWithGemini } from "./gemini.js";
 import { createFileReader } from "./files.js";
 import { GOOGLE_PRODUCTS, projectPath, rolePath, validateProject } from "./hiring.js";
 import { dashboard, projectForm, projectOverview, roleOverview } from "./hiring-view.js";
@@ -557,14 +557,23 @@ async function submitGeminiReview(form) {
   const candidate = project?.results?.find(item => item.id === form.dataset.candidateId);
   const submit = form.querySelector('button[type="submit"]');
   if (!candidate || submit.disabled) return;
+  const t = reportText(project.language);
+  const keyInput = form.elements.apiKey;
+  const apiKey = keyInput ? keyInput.value.trim() : db.getGeminiKey();
+  if (!apiKey) {
+    openGeminiForm(project, candidate, t("Enter a Gemini API key.", "Introduce una clave de API de Gemini."));
+    return;
+  }
+  if (keyInput) db.setGeminiKey(apiKey);
   const controller = new AbortController();
   geminiRequest = controller;
-  const keyInput = form.elements.apiKey;
   const message = form.querySelector("#gemini-message");
-  const t = reportText(project.language);
   const isOpen = () => !controller.signal.aborted && state.project === project && form.closest("dialog")?.open;
   submit.disabled = true;
-  keyInput.readOnly = true;
+  if (keyInput) {
+    keyInput.value = "";
+    keyInput.disabled = true;
+  }
   message.textContent = t("Sending resume text to Google Gemini…", "Enviando el texto del currículum a Google Gemini…");
   message.hidden = false;
   try {
@@ -577,7 +586,7 @@ async function submitGeminiReview(form) {
       "El texto guardado del currículum no está disponible. Edita la evaluación, elimina este currículum y vuelve a subirlo.",
     ));
     const review = await reviewCandidateWithGemini({
-      apiKey: keyInput.value,
+      apiKey,
       role: project,
       criteria: project.criteria,
       resumeText: source.text,
@@ -589,14 +598,19 @@ async function submitGeminiReview(form) {
     }
   } catch (error) {
     if (isOpen()) {
-      message.textContent = error.message || "Gemini could not review this resume. Try again.";
-      submit.disabled = false;
-      keyInput.readOnly = false;
+      if (error instanceof GeminiKeyError && db.getGeminiKey() === apiKey) db.setGeminiKey("");
+      geminiRequest = undefined;
+      openGeminiForm(project, candidate, error.message || "Gemini could not review this resume. Try again.");
     }
   } finally {
     if (geminiRequest === controller) geminiRequest = undefined;
   }
 }
+
+function openGeminiForm(project, candidate, message) {
+  dialog(geminiReviewForm(project, candidate, { hasKey: Boolean(db.getGeminiKey()), message }));
+}
+
 root.addEventListener("dragover", event => {
   const target = event.target.closest("[data-drop]");
   if (!target) return;
@@ -698,9 +712,12 @@ root.addEventListener("click", async event => {
         if (candidate) dialog(candidateDetails(project, candidate));
         break;
       }
-      case "gemini-assist": {
+      case "gemini-assist":
+      case "forget-gemini-key": {
         const candidate = project.results.find(item => item.id === id);
-        if (candidate) dialog(geminiReviewForm(project, candidate));
+        if (!candidate) break;
+        if (action === "forget-gemini-key") db.setGeminiKey("");
+        openGeminiForm(project, candidate);
         break;
       }
       case "download-csv":

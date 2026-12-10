@@ -4,6 +4,8 @@ const MODEL = "gemini-3.5-flash-lite";
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 const INVALID_REVIEW = "Gemini returned an invalid evidence review. Please try again.";
 
+export class GeminiKeyError extends Error {}
+
 function reviewSchema(count) {
   return {
     type: "object",
@@ -67,12 +69,13 @@ function validateReview(review, criteria, resumeText) {
 function requestError(status, payload) {
   const details = payload?.error?.details;
   const reasons = Array.isArray(details) ? details.map(detail => detail?.reason) : [];
+  const keyRejected = status === 401 || reasons.includes("API_KEY_INVALID") || reasons.includes("API_KEY_EXPIRED");
   let message;
   if (reasons.includes("API_KEY_HTTP_REFERRER_BLOCKED")) {
     message = "This key does not allow requests from this website. Check the key’s website restrictions in Google Cloud.";
   } else if (reasons.includes("API_KEY_SERVICE_BLOCKED") || reasons.includes("SERVICE_DISABLED")) {
     message = "Enable the Generative Language API for this key’s Google Cloud project and check the key’s API restrictions.";
-  } else if (reasons.includes("API_KEY_INVALID") || status === 401 || status === 403) {
+  } else if (keyRejected || status === 403) {
     message = "Google rejected the API key or denied access. Check the key in Google AI Studio and confirm it has access to the Gemini API.";
   } else if (payload?.error?.status === "FAILED_PRECONDITION") {
     message = "Check the Gemini API’s availability for your region and the billing settings for your Google Cloud project.";
@@ -85,7 +88,8 @@ function requestError(status, payload) {
   } else {
     message = "Google Gemini rejected the review request. Check your project’s API access or try again.";
   }
-  return new Error(`${message} (HTTP ${status})`);
+  const RequestError = keyRejected ? GeminiKeyError : Error;
+  return new RequestError(`${message} (HTTP ${status})`);
 }
 
 export async function reviewCandidateWithGemini({ apiKey, role, criteria, resumeText, signal, fetchImpl = fetch }) {

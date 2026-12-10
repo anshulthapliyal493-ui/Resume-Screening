@@ -163,16 +163,20 @@ export function candidateDetails(project, candidate) {
       ${dimension.evidence.map(excerpt => `<blockquote>${h(excerpt)}</blockquote>`).join("")}</li>`).join("")}</ul></div>`;
 }
 
-export function geminiReviewForm(project, candidate) {
+export function geminiReviewForm(project, candidate, { hasKey, message = "" }) {
   const t = reportText(project.language);
+  const keyField = hasKey
+    ? `<p class="ai-review-note">${t("Using the Gemini API key saved in this browser.", "Se usará la clave de API de Gemini guardada en este navegador.")}</p>
+       <button class="button btn-text" type="button" data-action="forget-gemini-key" data-id="${h(candidate.id)}">${t("Remove saved key", "Eliminar clave guardada")}</button>`
+    : `<label class="field" for="gemini-api-key">${t("Gemini API key", "Clave de API de Gemini")}<input id="gemini-api-key" name="apiKey" type="password" autocomplete="off" spellcheck="false" required></label>
+       <p class="ai-review-note">${t("Use your own key. Fieldnote saves it in this browser for future reviews.", "Usa tu propia clave. Fieldnote la guarda en este navegador para futuras revisiones.")}</p>`;
   return `<div lang="${h(project.language)}"><div class="modal-head"><div><p class="eyebrow">${t("OPTIONAL GEMINI EVIDENCE REVIEW", "REVISIÓN OPCIONAL CON GEMINI")}</p><h2>${h(candidate.name)}</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="${t("Close", "Cerrar")}">${icon("x", 21)}</button></div>
     <p class="ai-review-note">${t(
       "This sends the resume text, job description, and scorecard to Google for evidence notes. For real resumes, use a Gemini project with active billing and confirm you have permission to share the data.",
       "Esto envía el texto del currículum, la descripción del puesto y los criterios a Google para buscar evidencia. Para currículums reales, usa un proyecto de Gemini con facturación activa y confirma que tienes permiso para compartir los datos.",
     )}</p>
-    <form id="gemini-form" method="post" data-candidate-id="${h(candidate.id)}"><label class="field" for="gemini-api-key">${t("Gemini API key", "Clave de API de Gemini")}<input id="gemini-api-key" name="apiKey" type="password" autocomplete="off" spellcheck="false" required></label>
-      <p class="ai-review-note">${t("Use your own key. Fieldnote keeps it only while this form is open.", "Usa tu propia clave. Fieldnote solo la conserva mientras el formulario está abierto.")}</p>
-      <p id="gemini-message" class="form-message" role="status" hidden></p>
+    <form id="gemini-form" method="post" data-candidate-id="${h(candidate.id)}">${keyField}
+      <p id="gemini-message" class="form-message" role="status" ${message ? "" : "hidden"}>${h(message)}</p>
       <div class="wizard-actions">${backToScorecard(candidate, t)}<button class="button btn-primary" type="submit">${t("Send resume for review", "Enviar currículum para revisión")}</button></div>
     </form></div>`;
 }

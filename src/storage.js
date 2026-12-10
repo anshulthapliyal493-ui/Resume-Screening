@@ -1,4 +1,25 @@
 let database;
+const GEMINI_KEY = "fieldnote-screening:gemini-api-key";
+let temporaryGeminiKey;
+
+export function getGeminiKey() {
+  if (temporaryGeminiKey !== undefined) return temporaryGeminiKey;
+  try {
+    return localStorage.getItem(GEMINI_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setGeminiKey(key) {
+  try {
+    if (key) localStorage.setItem(GEMINI_KEY, key);
+    else localStorage.removeItem(GEMINI_KEY);
+    temporaryGeminiKey = undefined;
+  } catch {
+    temporaryGeminiKey = key;
+  }
+}
 
 function open() {
   database ??= new Promise((resolve, reject) => {
