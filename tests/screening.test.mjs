@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  MAX_FILE_BYTES, candidateName, comparison, containsTerm, evaluate, generateCriteria, guessLanguage, normalize,
+  MAX_FILE_BYTES, MAX_RESUME_CHARS, candidateName, comparison, containsTerm, evaluate, generateCriteria, guessLanguage, normalize,
   rankingCsv, sampleCriteria, sampleResumes, sampleRole, termsFrom, validateCriteria, validateFile,
 } from "../src/screening.js";
 import { parseLegacyDoc } from "../src/legacy-doc.js";
@@ -83,12 +83,12 @@ test("exports escaped CSV and neutralizes spreadsheet formulas", () => {
   assert.match(csv, /"2.50"/);
 });
 
-test("Gemini review sends evidence-only instructions and validates its structured response", async () => {
-  const criteria = [{ name: "Design", terms: "Figma, accessibility" }];
+test("Gemini review uses the supported model and returns verified evidence in scorecard order", async () => {
+  const criteria = [{ name: "Design & accessibility", terms: "Figma, accessibility" }, { name: "Research", terms: "interviews" }];
   let request;
   const review = await reviewCandidateWithGemini({
     apiKey: "test-key",
-    role: { description: "Design role" },
+    role: { description: "Design role", language: "es" },
     criteria,
     resumeText: "Built accessible interfaces in Figma.",
     fetchImpl: async (url, options) => {
@@ -96,32 +96,49 @@ test("Gemini review sends evidence-only instructions and validates its structure
       return {
         ok: true,
         json: async () => ({
-          candidates: [{ content: { parts: [{ text: JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ thought: true, text: "Internal reasoning" }, { text: JSON.stringify({
             summary: "Direct evidence found.",
-            criteria: [{ criterion: "Design", evidence: [
-              { quote: "Built accessible interfaces in Figma.", explanation: "Names the tool and accessibility work." },
-              { quote: "Led a team of 10.", explanation: "No quote should be surfaced without a matching source." },
-            ], verify: [] }],
+            criteria: [
+              { criterionId: 1, evidence: [], verify: [] },
+              { criterionId: 0, evidence: [
+                { quote: "", explanation: "An empty quote is not evidence." },
+                { quote: "Built accessible interfaces in Figma.", explanation: "Names the tool and accessibility work." },
+                { quote: "Led a team of 10.", explanation: "This quote was not in the resume." },
+              ], verify: [] },
+            ],
           }) }] } }],
         }),
       };
     },
   });
   assert.equal(request.options.headers["x-goog-api-key"], "test-key");
-  assert.ok(!request.url.includes("test-key"));
-  const prompt = JSON.parse(request.options.body).contents[0].parts[0].text;
-  assert.match(prompt, /Do not score, rank, recommend, select, or reject/);
+  assert.equal(request.url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent");
+  const body = JSON.parse(request.options.body);
+  assert.match(body.systemInstruction.parts[0].text, /Do not score, rank, recommend, select, or reject/);
+  assert.match(body.systemInstruction.parts[0].text, /Write notes in Spanish/);
+  assert.equal(body.generationConfig.responseJsonSchema.properties.criteria.minItems, criteria.length);
+  assert.deepEqual(review.criteria.map(item => item.name), criteria.map(item => item.name));
   assert.deepEqual(review.criteria[0].evidence[0].quote, "Built accessible interfaces in Figma.");
   assert.equal(review.criteria[0].evidence.length, 1);
 });
 
 test("Gemini review rejects failed requests, malformed responses, and oversized resumes", async () => {
   const input = { apiKey: "test-key", role: {}, criteria: [{ name: "Design", terms: "Figma" }], resumeText: "A resume" };
-  await assert.rejects(() => reviewCandidateWithGemini({ ...input, fetchImpl: async () => ({ ok: false, status: 429 }) }), /HTTP 429/);
-  await assert.rejects(() => reviewCandidateWithGemini({ ...input, resumeText: "x".repeat(30001) }), /up to 30,000 characters/);
+  const respond = (status, json) => async () => Response.json(json, { status });
+  await assert.rejects(() => reviewCandidateWithGemini({ ...input, fetchImpl: respond(429, {}) }), /quota limit.*HTTP 429/);
   await assert.rejects(() => reviewCandidateWithGemini({
     ...input,
-    fetchImpl: async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }) }),
+    fetchImpl: respond(400, { error: { details: [{ reason: "API_KEY_INVALID" }] } }),
+  }), /rejected the API key.*HTTP 400/);
+  await assert.rejects(() => reviewCandidateWithGemini({
+    ...input,
+    fetchImpl: respond(200, { promptFeedback: { blockReason: "SAFETY" } }),
+  }), /blocked this review/);
+  await assert.rejects(() => reviewCandidateWithGemini({ ...input, resumeText: "x".repeat(MAX_RESUME_CHARS + 1) }), /up to 200,000 characters/);
+  await assert.rejects(() => reviewCandidateWithGemini({
+    ...input,
+    resumeText: "x".repeat(MAX_RESUME_CHARS),
+    fetchImpl: respond(200, { candidates: [{ content: { parts: [{ text: "{}" }] } }] }),
   }), /invalid evidence review/);
 });
 

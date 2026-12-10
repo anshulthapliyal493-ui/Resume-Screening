@@ -58,14 +58,19 @@ test("landing navigation, interactive preview, guides, privacy and FAQ", async (
 
 test("example has a radar chart, searchable ranking, details, exports and interview questions", async ({ page }) => {
   let geminiRequest;
+  let attempts = 0;
   await page.route("https://generativelanguage.googleapis.com/**", async route => {
     geminiRequest = route.request();
-    const criteria = ["Design craft", "User research", "Execution and impact", "Collaboration"];
+    attempts += 1;
+    if (attempts === 1) {
+      await route.fulfill({ status: 429, json: { error: { status: "RESOURCE_EXHAUSTED" } } });
+      return;
+    }
     await route.fulfill({
       json: {
         candidates: [{ content: { parts: [{ text: JSON.stringify({
           summary: "Review the original resume for context.",
-          criteria: criteria.map(criterion => ({ criterion, evidence: [], verify: [] })),
+          criteria: [0, 1, 2, 3].map(criterionId => ({ criterionId, evidence: [], verify: [] })),
         }) }] } }],
       },
     });
@@ -84,14 +89,21 @@ test("example has a radar chart, searchable ranking, details, exports and interv
   await expect(panel.getByText("Matched terms:", { exact: false }).first()).toBeVisible();
   await panel.getByRole("button", { name: "Review evidence with Gemini" }).click();
   const reviewForm = page.getByRole("dialog");
+  await reviewForm.getByLabel("Gemini API key").fill("discarded-key");
+  await page.keyboard.press("Escape");
+  await expect(reviewForm).not.toBeVisible();
+  await page.getByRole("button", { name: "View Jordan Rivera" }).click();
+  await panel.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  await expect(reviewForm.getByLabel("Gemini API key")).toBeEmpty();
   await reviewForm.getByLabel("Gemini API key").fill("test-key");
+  await reviewForm.getByRole("button", { name: "Send resume for review" }).click();
+  await expect(reviewForm.getByRole("status")).toContainText("quota limit");
+  await expect(reviewForm.getByLabel("Gemini API key")).toHaveValue("test-key");
   await reviewForm.getByRole("button", { name: "Send resume for review" }).click();
   await expect(page.getByText("AI-generated notes may be inaccurate.")).toBeVisible();
   expect(geminiRequest.headers()["x-goog-api-key"]).toBe("test-key");
   expect(geminiRequest.postData()).not.toContain("test-key");
-  await page.keyboard.press("Escape");
-  await expect(panel).not.toBeVisible();
-  await page.getByRole("button", { name: "View Jordan Rivera" }).click();
+  await reviewForm.getByRole("button", { name: "Back to scorecard" }).click();
   const resumeDownload = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Download resume" }).click();
   expect((await resumeDownload).suggestedFilename()).toBe("Jordan Rivera.txt");
@@ -149,7 +161,28 @@ test("persists a real process and its resume across a reload, revises, reruns an
   await run(page);
   await expect(page.locator(".shortlist-list")).toContainText("Alex René Perez");
   await page.reload();
+  let reviewInput;
+  await page.route("https://generativelanguage.googleapis.com/**", async route => {
+    reviewInput = JSON.parse(route.request().postDataJSON().contents[0].parts[0].text);
+    await route.fulfill({
+      json: {
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({
+          summary: "Found evidence after reloading the saved screening.",
+          criteria: reviewInput.criteria.map(({ criterionId }) => ({
+            criterionId, evidence: [{ quote: "Led user research and interviews", explanation: "Describes research work." }], verify: [],
+          })),
+        }) }] } }],
+      },
+    });
+  });
   await page.getByRole("button", { name: /Alex René Perez/ }).click();
+  await page.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  await page.getByLabel("Gemini API key").fill("test-key");
+  await page.getByRole("button", { name: "Send resume for review" }).click();
+  await expect(page.getByText("Found evidence after reloading the saved screening.")).toBeVisible();
+  expect(reviewInput.resumeText.trim()).toBe(fullText);
+  expect(reviewInput.jobDescription).toBe(roleText);
+  await page.getByRole("button", { name: "Back to scorecard" }).click();
   const resume = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download resume" }).click();
   expect((await resume).suggestedFilename()).toBe("Alex-Perez.txt");

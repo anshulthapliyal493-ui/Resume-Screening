@@ -4,7 +4,7 @@ Fieldnote is an independent, browser-local resume screening workspace. Choose **
 
 ## Use Fieldnote
 
-[Open Fieldnote on GitHub Pages](https://shashank4066.github.io/fieldnote-screening/). The hosted app runs directly in a browser.
+[Open Fieldnote on GitHub Pages](https://anshulthapliyal493-ui.github.io/Resume-Screening/#/workspace). The hosted app runs directly in a browser.
 
 ## Development
 
@@ -25,15 +25,23 @@ npm run build
 
 To run the browser suite in an installed Microsoft Edge, set `FIELDNOTE_BROWSER=msedge`.
 
-For the GitHub Pages deployment, build with `npm run build -- --base=/fieldnote-screening/` and publish the contents of `dist/` to the root of the `gh-pages` branch alongside an empty `.nojekyll` file.
+The **Deploy to GitHub Pages** action runs the unit tests and publishes on pushes to `main`. Set the Pages source to **GitHub Actions** in the repository settings. To reproduce the Pages build locally, run `npm run build -- --base=/Resume-Screening/`.
 
 ## Behavior
 
 - Fieldnote reads PDF, DOCX, Word 97–2003 DOC, TXT, JPG, JPEG, and PNG. It uses OCR for scanned PDF pages and images. OCR quality depends on the source image.
 - Fieldnote scores evidence-term coverage from 0 to 5 per criterion and calculates an overall weighted score. The report shows matching terms and excerpts, and provides access to the original resume. Reviewers make the hiring decision.
-- An optional Gemini evidence review can identify resume excerpts that may be relevant even when wording differs from scorecard terms. It does not change scores or rankings or make a hiring recommendation. When used, the browser sends the resume text, job description, and scorecard to Google. Enter a restricted Gemini API key for each request; Fieldnote does not save it. Only use this option when authorized to share the candidate information, and verify all AI notes against the original resume.
+- After **Run evaluation**, open a candidate’s scorecard and select **Review evidence with Gemini**. This sends the resume text, job description, and scorecard to Gemini 3.5 Flash-Lite for evidence notes. Scores and rankings come from the local scorecard. Verify any AI-suggested evidence against the original resume.
 - IndexedDB stores projects, role scorecards, drafts, original files, and reports in the current browser profile. New screening batches reuse their role's scorecard. Each batch keeps the scorecard it started with, so edits apply to future batches. Earlier standalone drafts and reports appear under **Previous screenings**. Deleting a batch also removes its originals. Reports can be exported as CSV.
 - English and Spanish reports, ranking search and sort, top-three comparison, interview prompts, and draft revision are available in the workspace. The workspace does not require a Fieldnote account. Cloud sync, payment processing, and external notifications are outside this implementation.
+
+## Gemini setup
+
+1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey). For real resumes, use a project with active Cloud Billing and permission to share the data. Google’s [Gemini API terms](https://ai.google.dev/gemini-api/terms) prohibit sending personal, sensitive, or confidential information to the unpaid service.
+2. To try the integration with synthetic data, open **Example** in Fieldnote and choose any candidate. Paste your own key into the Gemini review form. Fieldnote keeps the key in that form only, so you can retry without retyping it.
+3. For a key with website restrictions, allow requests from the GitHub Pages origin `https://anshulthapliyal493-ui.github.io` and allow the Generative Language API. Check your project’s usage if the app reports a rate or quota limit.
+
+GitHub Pages serves a static site. The key you enter is sent directly from your browser to Google. Keep shared credentials out of the repository, Actions build, and frontend bundle.
 
 ## Reference evidence
 

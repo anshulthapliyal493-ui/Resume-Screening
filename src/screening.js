@@ -1,5 +1,6 @@
 export const MAX_RESUMES = 400;
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
+export const MAX_RESUME_CHARS = 200_000;
 export const SUPPORTED_FILES = ".pdf,.docx,.doc,.jpg,.jpeg,.png,.txt";
 export const MAX_CRITERIA = 10;
 

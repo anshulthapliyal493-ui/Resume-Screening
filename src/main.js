@@ -4,7 +4,7 @@ import "@fontsource-variable/fraunces/wght-italic.css";
 import "./style.css";
 import "./workspace.css";
 import {
-  MAX_CRITERIA, MAX_RESUMES, candidateName, evaluate, generateCriteria, guessLanguage, normalize, rankingCsv,
+  MAX_CRITERIA, MAX_RESUMES, MAX_RESUME_CHARS, candidateName, evaluate, generateCriteria, guessLanguage, normalize, rankingCsv,
   sampleCriteria, sampleResumes, sampleRole, validateCriteria, validateFile, weightTotal,
 } from "./screening.js";
 import { reviewCandidateWithGemini } from "./gemini.js";
@@ -17,14 +17,18 @@ import { candidateDetails, geminiReviewForm, geminiReviewResult, messagePage, ra
 
 const root = document.querySelector("#app");
 const example = { ...sampleRole, criteria: sampleCriteria, results: exampleRanking };
-const state = { page: "", token: 0, project: null, scope: null, editingProject: null, busy: false, transitioning: false, progress: "", uploadNotice: [], preview: 0, panel: 0, query: "", order: "desc", geminiCandidateId: null };
+const state = { page: "", token: 0, project: null, scope: null, editingProject: null, busy: false, transitioning: false, progress: "", uploadNotice: [], preview: 0, panel: 0, query: "", order: "desc" };
 let saveTimer;
 let saveQueue = Promise.resolve();
 let toast;
+let geminiRequest;
 
 const readHash = () => location.hash.startsWith("#/") ? location.hash.slice(2).split("/").filter(Boolean) : [];
 const isCurrent = (project) => state.project === project && state.page === "wizard";
-const show = (markup) => { root.innerHTML = markup; };
+const show = (markup) => {
+  geminiRequest?.abort();
+  root.innerHTML = markup;
+};
 const sortProjects = (projects) => projects.sort((a, b) => b.updatedAt - a.updatedAt);
 
 function renderWizard() {
@@ -160,6 +164,7 @@ async function route() {
     if (!scrollToAnchor("smooth")) window.scrollTo(0, 0);
     return;
   }
+  geminiRequest?.abort();
   const token = ++state.token;
   Object.assign(state, { project: null, scope: null, editingProject: null, busy: false, transitioning: false, progress: "", uploadNotice: [], panel: 0, query: "", order: "desc" });
   try {
@@ -271,11 +276,24 @@ function download(blob, name) {
 
 function dialog(html) {
   const modal = document.getElementById("modal");
+  geminiRequest?.abort();
   document.getElementById("modal-content").innerHTML = html;
   modal.setAttribute("aria-labelledby", "modal-title");
-  modal.querySelector("h2").id = "modal-title";
-  modal.showModal();
+  const heading = modal.querySelector("h2");
+  heading.id = "modal-title";
+  if (!modal.open) modal.showModal();
+  else {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
 }
+
+root.addEventListener("close", ({ target }) => {
+  if (target.id === "modal" && !target.open && target.querySelector("#gemini-form")) {
+    geminiRequest?.abort();
+    target.querySelector("#modal-content").replaceChildren();
+  }
+}, true);
 
 function confirmDialog(title, description, action, id, label) {
   dialog(`<div class="confirmation"><h2>${h(title)}</h2><p>${h(description)}</p><div><button data-action="close-dialog" class="button btn-outline" autofocus>Cancel</button><button data-action="${action}" data-id="${h(id)}" class="button ${action === "delete" ? "btn-danger" : "btn-primary"}">${h(label)}</button></div></div>`);
@@ -418,7 +436,7 @@ async function acceptFiles(fileList, kind) {
             .map(byte => byte.toString(16).padStart(2, "0")).join("");
           if (digests.has(digest)) throw new Error("Duplicate resume.");
           const text = await reader.read(file, project.language);
-          if (text.length > 200000) throw new Error("Use a resume with up to 200,000 characters.");
+          if (text.length > MAX_RESUME_CHARS) throw new Error("Use a resume with up to 200,000 characters.");
           const item = { id: crypto.randomUUID(), name: candidateName(file.name).slice(0, 100), filename: file.name, digest };
           accepted.push(item);
           saved.push({ id: item.id, blob: file, text });
@@ -536,37 +554,47 @@ root.addEventListener("submit", event => {
 
 async function submitGeminiReview(form) {
   const project = state.project;
-  const candidate = project?.results?.find(item => item.id === state.geminiCandidateId);
-  if (!candidate) {
-    dialog(`<h2>Resume unavailable</h2><p>Reopen the candidate scorecard and try again.</p>`);
-    return;
-  }
-  const keyInput = form.elements.apiKey;
-  let apiKey = keyInput.value;
-  keyInput.value = "";
+  const candidate = project?.results?.find(item => item.id === form.dataset.candidateId);
   const submit = form.querySelector('button[type="submit"]');
+  if (!candidate || submit.disabled) return;
+  const controller = new AbortController();
+  geminiRequest = controller;
+  const keyInput = form.elements.apiKey;
   const message = form.querySelector("#gemini-message");
+  const t = reportText(project.language);
+  const isOpen = () => !controller.signal.aborted && state.project === project && form.closest("dialog")?.open;
   submit.disabled = true;
-  message.textContent = "Sending resume text to Google Gemini…";
+  keyInput.readOnly = true;
+  message.textContent = t("Sending resume text to Google Gemini…", "Enviando el texto del currículum a Google Gemini…");
   message.hidden = false;
   try {
     const source = candidate.sample
       ? sampleResumes.find(item => item.id === candidate.id)
       : await db.getFile(candidate.id);
-    if (!source?.text) throw new Error("The resume text is no longer available. Reopen the resume step and upload it again.");
+    if (!isOpen()) return;
+    if (!source?.text) throw new Error(t(
+      "The saved resume text is unavailable. Revise the screening, remove this resume, and upload it again.",
+      "El texto guardado del currículum no está disponible. Edita la evaluación, elimina este currículum y vuelve a subirlo.",
+    ));
     const review = await reviewCandidateWithGemini({
-      apiKey,
+      apiKey: keyInput.value,
       role: project,
       criteria: project.criteria,
       resumeText: source.text,
+      signal: controller.signal,
     });
-    if (state.project === project && state.geminiCandidateId === candidate.id) dialog(geminiReviewResult(candidate, review));
+    if (isOpen()) {
+      geminiRequest = undefined;
+      dialog(geminiReviewResult(project, candidate, review));
+    }
   } catch (error) {
-    submit.disabled = false;
-    message.textContent = error.message || "Gemini could not review this resume. Try again.";
-    message.hidden = false;
+    if (isOpen()) {
+      message.textContent = error.message || "Gemini could not review this resume. Try again.";
+      submit.disabled = false;
+      keyInput.readOnly = false;
+    }
   } finally {
-    apiKey = "";
+    if (geminiRequest === controller) geminiRequest = undefined;
   }
 }
 root.addEventListener("dragover", event => {
@@ -667,18 +695,12 @@ root.addEventListener("click", async event => {
         break;
       case "candidate": {
         const candidate = project.results.find(item => item.id === id);
-        if (candidate) {
-          state.geminiCandidateId = candidate.id;
-          dialog(candidateDetails(project, candidate));
-        }
+        if (candidate) dialog(candidateDetails(project, candidate));
         break;
       }
       case "gemini-assist": {
         const candidate = project.results.find(item => item.id === id);
-        if (candidate) {
-          state.geminiCandidateId = candidate.id;
-          dialog(geminiReviewForm(candidate));
-        }
+        if (candidate) dialog(geminiReviewForm(project, candidate));
         break;
       }
       case "download-csv":

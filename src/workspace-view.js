@@ -70,7 +70,7 @@ function resumes(project, busy, uploadNotice) {
 function review(project) {
   return `<h2>Review and evaluate</h2><p class="panel-description">Check the role, scorecard, and resumes before running the evaluation.</p>
     <dl class="review-data"><div><dt>Role</dt><dd>${h(project.title)}</dd></div><div><dt>Resumes</dt><dd>${project.resumes.length}</dd></div><div><dt>Report language</dt><dd>${project.language === "es" ? "Español" : "English"}</dd></div></dl>
-    <div class="review-criteria"><h3>Criterion weights</h3><ul>${project.criteria.map(item => `<li><span>${h(item.name)}</span><strong>${h(item.weight)}%</strong></li>`).join("")}</ul></div><p class="info-line">${icon("lock", 17)} Files and results are processed in this browser.</p>`;
+    <div class="review-criteria"><h3>Criterion weights</h3><ul>${project.criteria.map(item => `<li><span>${h(item.name)}</span><strong>${h(item.weight)}%</strong></li>`).join("")}</ul></div><p class="info-line">${icon("lock", 17)} This evaluation runs in your browser. Afterward, open a candidate’s scorecard for an optional Gemini evidence review.</p>`;
 }
 
 export function wizard(project, busy, progress, uploadNotice, context) {
@@ -157,30 +157,39 @@ export function candidateDetails(project, candidate) {
   const t = reportText(project.language);
   return `<div lang="${h(project.language)}"><div class="modal-head"><div class="candidate-title">${avatar(candidate.name, candidate.rank - 1)}<div><p class="eyebrow">${t("CANDIDATE SCORECARD", "EVALUACIÓN DEL CANDIDATO")}</p><h2>${h(candidate.name)}</h2></div></div><button class="icon-button subtle" data-action="close-dialog" aria-label="${t("Close", "Cerrar")}">${icon("x", 21)}</button></div>
     <div class="candidate-meta"><span>${pill(`${t("Rank", "Posición")} ${candidate.rank}`, "pill-green")} <strong>${score(candidate.score)} / 5</strong></span><button class="button btn-outline" data-action="download-resume" data-id="${h(candidate.id)}">${icon("download", 17)} ${t("Download resume", "Descargar currículum")}</button></div>
-    <p class="ai-review-note">Optional Gemini review finds possible evidence for a human reviewer. It does not change scores or rankings. Use only with permission to share this resume with Google.</p>
-    <button class="button btn-outline" data-action="gemini-assist" data-id="${h(candidate.id)}">Review evidence with Gemini</button>
+    <button class="button btn-outline" data-action="gemini-assist" data-id="${h(candidate.id)}">${t("Review evidence with Gemini", "Revisar evidencia con Gemini")}</button>
     <ul class="dimension-list">${candidate.dimensions.map(dimension => `<li><div><h3>${h(dimension.name)}</h3><strong>${score(dimension.score)} / 5</strong></div><small>${dimension.weight}% ${t("weight", "de peso")}</small>
       <p>${dimension.found.length ? `${t("Matched terms", "Términos encontrados")}: ${h(dimension.found.join(", "))}` : t("No matching evidence terms found.", "No se encontraron términos de evidencia.")}</p>
       ${dimension.evidence.map(excerpt => `<blockquote>${h(excerpt)}</blockquote>`).join("")}</li>`).join("")}</ul></div>`;
 }
 
-export function geminiReviewForm(candidate) {
-  return `<div class="modal-head"><div><p class="eyebrow">OPTIONAL AI EVIDENCE REVIEW</p><h2>Review ${h(candidate.name)}'s resume</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="Close">${icon("x", 21)}</button></div>
-    <p class="ai-review-note">The resume text, job description, and scorecard will be sent to Google Gemini for this request. Do not continue unless you are authorized to share them. Gemini will provide evidence notes only; it will not score, rank, or make a hiring recommendation.</p>
-    <form id="gemini-form"><label class="field" for="gemini-api-key">Gemini API key<input id="gemini-api-key" name="apiKey" type="password" autocomplete="off" required></label>
-      <p class="ai-review-note">The key is sent to Google for this request and is not saved in this app. A browser-based key can be seen in your browser’s developer tools; use a restricted key and never enter a key you do not own.</p>
+export function geminiReviewForm(project, candidate) {
+  const t = reportText(project.language);
+  return `<div lang="${h(project.language)}"><div class="modal-head"><div><p class="eyebrow">${t("OPTIONAL GEMINI EVIDENCE REVIEW", "REVISIÓN OPCIONAL CON GEMINI")}</p><h2>${h(candidate.name)}</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="${t("Close", "Cerrar")}">${icon("x", 21)}</button></div>
+    <p class="ai-review-note">${t(
+      "This sends the resume text, job description, and scorecard to Google for evidence notes. For real resumes, use a Gemini project with active billing and confirm you have permission to share the data.",
+      "Esto envía el texto del currículum, la descripción del puesto y los criterios a Google para buscar evidencia. Para currículums reales, usa un proyecto de Gemini con facturación activa y confirma que tienes permiso para compartir los datos.",
+    )}</p>
+    <form id="gemini-form" method="post" data-candidate-id="${h(candidate.id)}"><label class="field" for="gemini-api-key">${t("Gemini API key", "Clave de API de Gemini")}<input id="gemini-api-key" name="apiKey" type="password" autocomplete="off" spellcheck="false" required></label>
+      <p class="ai-review-note">${t("Use your own key. Fieldnote keeps it only while this form is open.", "Usa tu propia clave. Fieldnote solo la conserva mientras el formulario está abierto.")}</p>
       <p id="gemini-message" class="form-message" role="status" hidden></p>
-      <div class="wizard-actions"><span></span><button class="button btn-primary" type="submit">Send resume for review</button></div>
-    </form>`;
+      <div class="wizard-actions">${backToScorecard(candidate, t)}<button class="button btn-primary" type="submit">${t("Send resume for review", "Enviar currículum para revisión")}</button></div>
+    </form></div>`;
 }
 
-export function geminiReviewResult(candidate, review) {
-  return `<div class="modal-head"><div><p class="eyebrow">GEMINI EVIDENCE NOTES</p><h2>${h(candidate.name)}</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="Close">${icon("x", 21)}</button></div>
-    <p class="ai-review-note">AI-generated notes may be inaccurate. Verify every quote against the original resume. These notes do not change the score or ranking.</p>
+function backToScorecard(candidate, t) {
+  return `<button type="button" class="button btn-outline" data-action="candidate" data-id="${h(candidate.id)}">${t("Back to scorecard", "Volver a la evaluación")}</button>`;
+}
+
+export function geminiReviewResult(project, candidate, review) {
+  const t = reportText(project.language);
+  return `<div lang="${h(project.language)}"><div class="modal-head"><div><p class="eyebrow">${t("GEMINI EVIDENCE NOTES", "NOTAS DE EVIDENCIA DE GEMINI")}</p><h2>${h(candidate.name)}</h2></div><button class="icon-button subtle" data-action="close-dialog" aria-label="${t("Close", "Cerrar")}">${icon("x", 21)}</button></div>
+    <p class="ai-review-note">${t("AI-generated notes may be inaccurate. Verify each finding against the original resume.", "Las notas generadas por IA pueden ser inexactas. Verifica cada hallazgo con el currículum original.")}</p>
     <p>${h(review.summary)}</p>
     <ul class="dimension-list">${review.criteria.map(item => `<li><h3>${h(item.name)}</h3>
-      ${item.evidence.length ? item.evidence.map(evidence => `<blockquote>${h(evidence.quote)}<br><small>${h(evidence.explanation)}</small></blockquote>`).join("") : "<p>No direct supporting quote returned.</p>"}
-      ${item.verify.length ? `<p><strong>Verify:</strong> ${h(item.verify.join(" · "))}</p>` : ""}</li>`).join("")}</ul>`;
+      ${item.evidence.length ? item.evidence.map(evidence => `<blockquote>${h(evidence.quote)}<br><small>${h(evidence.explanation)}</small></blockquote>`).join("") : `<p>${t("No direct supporting quote returned.", "No se encontró una cita de respaldo directa.")}</p>`}
+      ${item.verify.length ? `<p><strong>${t("Points to verify", "Puntos por verificar")}</strong> ${h(item.verify.join(" · "))}</p>` : ""}</li>`).join("")}</ul>
+    ${backToScorecard(candidate, t)}</div>`;
 }
 
 export const messagePage = (title, message) => shell(`<section class="workspace-panel empty-state"><span class="empty-icon">${icon("folder", 25)}</span><h1>${h(title)}</h1><p>${h(message)}</p><a class="button btn-primary" href="#/workspace">Back to workspace ${icon("arrow", 16)}</a></section>`);
