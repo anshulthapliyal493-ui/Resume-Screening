@@ -95,7 +95,7 @@ export function landing(mode) {
     ["file", "Add the job posting", "Paste the description or upload the original file."],
     ["sliders", "Set the scorecard", "Review the suggested criteria, evidence terms, and weights."],
     ["upload", "Upload your resumes", "Add a batch of up to 400 documents in common formats."],
-    ["chart", "Run the evaluation", "Apply the same weighted scorecard to each document."],
+    ["chart", "Start Gemini review", "Gemini assesses each resume against the role’s scorecard."],
     ["trophy", "Review the shortlist", "Compare the top three, see the evidence, and plan interviews."],
   ];
   return `<a href="#main-content" class="skip-link">Skip to content</a>${header()}
@@ -106,7 +106,7 @@ export function landing(mode) {
           <h1>Find the signal<br> in <em>every resume.</em></h1>
           <p class="hero-description">Turn a stack of applications into a shortlist you can explain. Set your criteria, upload resumes, and see the evidence behind every score.</p>
           <div class="hero-actions"><a href="#/workspace/project/new" class="button btn-primary">Start screening ${icon("arrow", 18)}</a><a href="#/example" class="button btn-text"><span class="play-icon">${icon("play", 12)}</span> See an example</a></div>
-          <p class="hero-note">${icon("lock", 15)} Your documents stay in your browser.</p>
+          <p class="hero-note">${icon("lock", 15)} Original files stay in your browser.</p>
         </div>
         <div class="hero-visual">
           <div class="hero-orbit" aria-hidden="true"></div>
@@ -137,7 +137,7 @@ export function landing(mode) {
 export function contentPage(kind, id) {
   const guide = guides.find(item => item.id === id);
   let content;
-  if (kind === "privacy") content = `<article class="article"><p class="eyebrow">WORKSPACE DATA</p><h1>Privacy</h1><p>Fieldnote reads documents, calculates scores, and saves projects in the browser you use to open the workspace. Uploaded documents and results stay on this device unless you choose the optional Gemini evidence review.</p><h2>Optional Gemini review</h2><p>If you use it, Fieldnote sends the resume text, job description, and scorecard to Google Gemini for that request. Fieldnote saves your API key in this browser profile for future reviews. Use <strong>Remove saved key</strong> in the review form to erase it. Use this feature only when authorized to share the information, and review Google’s terms and privacy practices.</p><h2>Manage your data</h2><p>Delete a process from the workspace to remove its results and files. Clearing this website’s browser data removes all processes on that browser. Files and rankings you download are managed separately on your device.</p><h2>Hosting</h2><p>When you open a hosted copy of Fieldnote, the hosting service receives the requests needed to serve the website, document readers, and language models.</p></article>`;
+  if (kind === "privacy") content = `<article class="article"><p class="eyebrow">WORKSPACE DATA</p><h1>Privacy</h1><p>Fieldnote extracts resume text, stores original files, and saves projects in your browser.</p><h2>Gemini review</h2><p>When you start a review, Fieldnote sends each resume’s extracted text, the job description, and the scorecard to Google Gemini. Fieldnote saves your API key in this browser profile for future reviews. Use <strong>Remove saved key</strong> in the review form to erase it. Use this feature only when authorized to share the information, and review Google’s terms and privacy practices.</p><h2>Manage your data</h2><p>Delete a process from the workspace to remove its results and files. Clearing this website’s browser data removes all processes on that browser. Files and rankings you download are managed separately on your device.</p><h2>Hosting</h2><p>When you open a hosted copy of Fieldnote, the hosting service receives the requests needed to serve the website, document readers, and language models.</p></article>`;
   else if (guide) content = `<article class="article"><a href="#/guides" class="button btn-text">${icon("back", 16)} All guides</a><p class="eyebrow">${guide.label}</p><h1>${guide.title}</h1><p>${guide.intro}</p>${guide.sections.map(([title, body]) => `<h2>${title}</h2><p>${body}</p>`).join("")}</article>`;
   else if (id) content = `<article class="article"><h1>Guide unavailable</h1><a class="button btn-outline" href="#/guides">Browse guides ${icon("arrow", 16)}</a></article>`;
   else content = `<section class="section frame guide-page"><p class="eyebrow">FIELD NOTES</p><h1>Hiring guides</h1><p class="section-copy">Practical advice for setting criteria, reviewing resumes, and interviewing your shortlist.</p><div class="guide-grid">${guideCards()}</div></section>`;

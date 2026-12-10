@@ -4,10 +4,10 @@ import "@fontsource-variable/fraunces/wght-italic.css";
 import "./style.css";
 import "./workspace.css";
 import {
-  MAX_CRITERIA, MAX_RESUMES, MAX_RESUME_CHARS, candidateName, evaluate, generateCriteria, guessLanguage, normalize, rankingCsv,
+  MAX_CRITERIA, MAX_RESUMES, MAX_RESUME_CHARS, candidateName, generateCriteria, guessLanguage, normalize, rankCandidates, rankingCsv,
   sampleCriteria, sampleResumes, sampleRole, validateCriteria, validateFile, weightTotal,
 } from "./screening.js";
-import { GeminiKeyError, reviewCandidateWithGemini } from "./gemini.js";
+import { GeminiKeyError, reviewCandidateWithGemini, screenCandidateWithGemini } from "./gemini.js";
 import { createFileReader } from "./files.js";
 import { GOOGLE_PRODUCTS, projectPath, rolePath, validateProject } from "./hiring.js";
 import { dashboard, projectForm, projectOverview, roleOverview } from "./hiring-view.js";
@@ -22,6 +22,7 @@ let saveTimer;
 let saveQueue = Promise.resolve();
 let toast;
 let geminiRequest;
+let batchRequest;
 
 const readHash = () => location.hash.startsWith("#/") ? location.hash.slice(2).split("/").filter(Boolean) : [];
 const isCurrent = (project) => state.project === project && state.page === "wizard";
@@ -34,6 +35,7 @@ const sortProjects = (projects) => projects.sort((a, b) => b.updatedAt - a.updat
 function renderWizard() {
   show(wizard(state.project, state.busy, state.progress, state.uploadNotice, {
     scope: state.scope, isRoleSetup: state.project.roleSetup,
+    hasGeminiKey: state.project.step === 3 && Boolean(db.getGeminiKey()),
   }));
 }
 
@@ -165,6 +167,7 @@ async function route() {
     return;
   }
   geminiRequest?.abort();
+  batchRequest?.abort();
   const token = ++state.token;
   Object.assign(state, { project: null, scope: null, editingProject: null, busy: false, transitioning: false, progress: "", uploadNotice: [], panel: 0, query: "", order: "desc" });
   try {
@@ -208,17 +211,21 @@ async function route() {
   }
 }
 
-function persist(project, files = [], removed = []) {
+function persist(project, files = [], removed = [], expectedUpdatedAt) {
   if (project.roleSetup) return Promise.resolve();
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  project.updatedAt = Date.now();
+  const previousUpdatedAt = project.updatedAt;
+  project.updatedAt = Math.max(Date.now(), (previousUpdatedAt ?? 0) + 1);
   const snapshot = structuredClone(project);
-  saveQueue = saveQueue.catch(() => {}).then(() => db.saveProject(snapshot, files, removed));
+  saveQueue = saveQueue.catch(() => {}).then(() => db.saveProject(snapshot, files, removed, expectedUpdatedAt));
   return saveQueue.then(() => {
     if (isCurrent(project) && (location.hash === "#/workspace/new" || location.hash.endsWith("/screen"))) {
       history.replaceState(null, "", `#/workspace/${project.id}`);
     }
+  }, error => {
+    if (project.updatedAt === snapshot.updatedAt) project.updatedAt = previousUpdatedAt;
+    throw error;
   });
 }
 
@@ -303,9 +310,15 @@ async function navigateStep(project, step) {
   if (state.transitioning || state.busy) return;
   state.transitioning = true;
   const previous = project.step;
+  const draft = project.geminiDraft;
   project.step = step;
+  if (previous === 3 && step < 3) delete project.geminiDraft;
   try { await persist(project); }
-  catch (error) { project.step = previous; throw error; }
+  catch (error) {
+    project.step = previous;
+    if (draft) project.geminiDraft = draft;
+    throw error;
+  }
   finally { if (isCurrent(project)) state.transitioning = false; }
   if (!isCurrent(project)) return;
   renderWizard();
@@ -338,7 +351,7 @@ async function saveConfiguredRole(project) {
   }
 }
 
-async function nextStep() {
+async function nextStep(form) {
   const project = state.project;
   if (state.busy || state.transitioning || state.page !== "wizard") return;
   formMessage("");
@@ -367,32 +380,93 @@ async function nextStep() {
       if (unnamed >= 0) { formMessage("Enter a name for every candidate."); document.getElementById(`resume-${unnamed}`)?.focus(); return; }
       project.resumes.forEach(item => { item.name = item.name.trim(); });
     }
-    if (project.step !== 3) {
+    if (project.step < 2) {
       await navigateStep(project, project.step + 1);
       return;
     }
-    state.busy = true;
-    state.progress = "Evaluating resumes…";
-    renderWizard();
-    await saveQueue.catch(() => {});
-    const files = new Map((await db.getFiles(project.id)).map(file => [file.id, file]));
-    const samples = new Map(sampleResumes.map(file => [file.id, file]));
-    const inputs = project.resumes.map(item => {
-      const source = item.sample ? samples.get(item.id) : files.get(item.id);
-      if (!source) throw new Error(`Missing original file: ${item.filename}. Reopen the resume step and upload it again.`);
-      return { ...item, text: source.text };
-    });
-    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 10)));
-    project.results = evaluate(project, project.criteria, inputs);
-    try { await persist(project); }
-    catch (error) { project.results = null; throw error; }
-    if (isCurrent(project)) location.hash = `#/workspace/${project.id}/report`;
+    const keyInput = form.elements.apiKey;
+    const apiKey = keyInput ? keyInput.value.trim() : db.getGeminiKey();
+    if (project.step === 2) {
+      await navigateStep(project, 3);
+    } else if (!apiKey) {
+      renderWizard();
+      formMessage("Enter a Gemini API key to review these resumes.");
+    }
+    if (apiKey && isCurrent(project)) {
+      if (keyInput) db.setGeminiKey(apiKey);
+      await runGeminiBatch(project, apiKey);
+    } else if (isCurrent(project)) {
+      document.querySelector("#wizard-form [name=apiKey]")?.focus();
+    }
   } catch (error) {
     if (!isCurrent(project)) return;
     state.busy = false;
     state.progress = "";
     renderWizard();
-    formMessage(error.message || "Evaluation could not finish. Try again.");
+    formMessage(error.message || "Could not start the Gemini review. Try again.");
+  }
+}
+
+async function runGeminiBatch(project, apiKey) {
+  const controller = new AbortController();
+  batchRequest = controller;
+  const running = () => isCurrent(project) && !controller.signal.aborted;
+  state.busy = true;
+  state.progress = "Starting Gemini review…";
+  renderWizard();
+  let message = "";
+  try {
+    const review = async lock => {
+      if (!lock) throw new Error("This screening is already running in another tab.");
+      const saved = await db.getProject(project.id);
+      if (!running()) return;
+      if (saved?.updatedAt !== project.updatedAt) throw new Error("This screening changed in another tab. Reload to continue.");
+
+      for (let index = project.geminiDraft?.length ?? 0; index < project.resumes.length; index++) {
+        if (!running()) return;
+        const candidate = project.resumes[index];
+        updateProgress(`Gemini is reviewing resume ${index + 1} of ${project.resumes.length} · ${candidate.name}`);
+        const source = candidate.sample
+          ? sampleResumes.find(item => item.id === candidate.id)
+          : await db.getFile(candidate.id);
+        if (!running()) return;
+        if (!source?.text) throw new Error(`The saved text for ${candidate.name} is unavailable. Go back and upload this resume again.`);
+        const result = await screenCandidateWithGemini({
+          apiKey, role: project, criteria: project.criteria, resumeText: source.text, signal: controller.signal,
+        }, candidate);
+        if (!running()) return;
+        const previous = project.geminiDraft;
+        project.geminiDraft = [...(previous ?? []), result];
+        try { await persist(project, [], [], project.updatedAt); }
+        catch (error) { project.geminiDraft = previous; throw error; }
+      }
+      if (!running()) return;
+      const draft = project.geminiDraft;
+      project.results = rankCandidates(draft, project.language);
+      delete project.geminiDraft;
+      try { await persist(project, [], [], project.updatedAt); }
+      catch (error) {
+        project.results = null;
+        project.geminiDraft = draft;
+        throw error;
+      }
+      if (isCurrent(project)) location.hash = `#/workspace/${project.id}/report`;
+    };
+    if (navigator.locks) await navigator.locks.request(`fieldnote-screening:${project.id}`, { ifAvailable: true }, review);
+    else await review(true);
+  } catch (error) {
+    if (running()) {
+      if (error instanceof GeminiKeyError && db.getGeminiKey() === apiKey) db.setGeminiKey("");
+      message = error.message || "Gemini could not finish the review. Try again.";
+    }
+  } finally {
+    if (batchRequest === controller) batchRequest = undefined;
+    if (isCurrent(project) && !project.results) {
+      state.busy = false;
+      state.progress = controller.signal.aborted ? "Gemini review paused." : "";
+      renderWizard();
+      formMessage(message);
+    }
   }
 }
 
@@ -545,7 +619,7 @@ root.addEventListener("submit", event => {
     submitProjectForm(event.target);
   } else if (event.target.id === "wizard-form") {
     event.preventDefault();
-    nextStep();
+    nextStep(event.target);
   } else if (event.target.id === "gemini-form") {
     event.preventDefault();
     submitGeminiReview(event.target);
@@ -657,6 +731,14 @@ root.addEventListener("click", async event => {
         break;
       case "step-to":
         await navigateStep(project, Number(step));
+        break;
+      case "pause-gemini-batch":
+        batchRequest?.abort();
+        break;
+      case "forget-batch-key":
+        db.setGeminiKey("");
+        renderWizard();
+        document.querySelector("#wizard-form [name=apiKey]")?.focus();
         break;
       case "sample-posting":
         Object.assign(project, { title: sampleRole.title, description: sampleRole.description });
@@ -775,5 +857,8 @@ root.addEventListener("click", async event => {
 });
 
 window.addEventListener("hashchange", route);
-window.addEventListener("pagehide", flushAutosave);
+window.addEventListener("pagehide", () => {
+  batchRequest?.abort();
+  flushAutosave();
+});
 route();

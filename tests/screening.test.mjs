@@ -5,7 +5,7 @@ import {
   rankingCsv, sampleCriteria, sampleResumes, sampleRole, termsFrom, validateCriteria, validateFile,
 } from "../src/screening.js";
 import { parseLegacyDoc } from "../src/legacy-doc.js";
-import { reviewCandidateWithGemini } from "../src/gemini.js";
+import { reviewCandidateWithGemini, screenCandidateWithGemini } from "../src/gemini.js";
 import { legacyDoc } from "./fixtures.mjs";
 
 const singleton = [{ name: "Skills", weight: 100, terms: "React, Python" }];
@@ -140,6 +140,37 @@ test("Gemini review rejects failed requests, malformed responses, and oversized 
     resumeText: "x".repeat(MAX_RESUME_CHARS),
     fetchImpl: respond(200, { candidates: [{ content: { parts: [{ text: "{}" }] } }] }),
   }), /invalid evidence review/);
+});
+
+test("weights Gemini's criterion scores and rejects positive scores backed by invented quotes", async () => {
+  const candidate = resume("1", "Synthetic candidate", "Built a clickable prototype.");
+  const criteria = [
+    { name: "Design", weight: 75, terms: "Prototyping" },
+    { name: "Research", weight: 25, terms: "Interviews" },
+  ];
+  const entry = { criterionId: 0, score: 3, matchedTermIds: [0], verify: [], evidence: [
+    { quote: candidate.text, explanation: "Describes prototyping." },
+  ] };
+  const input = { apiKey: "test-key", role: { description: "Design role" }, criteria, resumeText: candidate.text };
+  const response = async (_, options) => {
+    const body = JSON.parse(options.body);
+    const schema = body.generationConfig.responseJsonSchema.properties.criteria.items;
+    assert.ok(schema.required.includes("score"));
+    assert.ok(schema.required.includes("matchedTermIds"));
+    return Response.json({
+      candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({
+        summary: "Prototype evidence found.",
+        criteria: [{ criterionId: 1, score: 0, matchedTermIds: [], evidence: [], verify: [] }, entry],
+      }) }] } }],
+    });
+  };
+  const reviewed = await screenCandidateWithGemini({ ...input, fetchImpl: response }, candidate);
+  assert.equal(reviewed.score, 2.25);
+  assert.deepEqual(reviewed.dimensions.map(item => item.score), [3, 0]);
+  assert.deepEqual(reviewed.dimensions[0].evidence, [candidate.text]);
+  assert.equal(reviewed.text, undefined);
+  entry.evidence[0].quote = "Led five interviews.";
+  await assert.rejects(() => screenCandidateWithGemini({ ...input, fetchImpl: response }, candidate), /invalid evidence review/);
 });
 
 test("reads compressed and UTF-16 text from a Word 97–2003 piece table", () => {

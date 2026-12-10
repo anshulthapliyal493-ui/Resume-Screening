@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { file } from "./fixtures.mjs";
+import { file, mockGeminiScreening } from "./fixtures.mjs";
 
 const raterPosting = "We need a rater who can perform calibration and document evaluation decisions for Gemini results.";
 const writerPosting = "We need a writer who can produce editorial guidance and revise examples for clarity and accuracy.";
+
+test.beforeEach(async ({ page }) => {
+  await mockGeminiScreening(page);
+});
 
 async function createProject(page, name, products = ["Google Gemini"]) {
   await page.getByRole("link", { name: "New process" }).click();
@@ -39,8 +43,7 @@ async function submitResumes(page, files) {
   await page.locator("#resume-files").setInputFiles(files);
   await expect(page.getByText(`${files.length} / 400 resumes`)).toBeVisible();
   await page.getByRole("button", { name: "Review process" }).click();
-  await page.getByRole("button", { name: "Run evaluation" }).click();
-  await expect(page.getByRole("heading", { name: "Interview shortlist" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scorecard comparison" })).toBeVisible();
 }
 
 async function expectTop(page, name) {
@@ -127,9 +130,9 @@ test("keeps existing batch criteria after a role edit and uses the new criteria 
   await expect(page.getByRole("heading", { name: "Add candidate resumes" })).toBeVisible();
   await expect(page.getByLabel("Job description")).toHaveCount(0);
   await page.getByRole("button", { name: "Review process" }).click();
-  await expect(page.getByText("Calibration", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Run evaluation" }).click();
   await expectTop(page, "Rae");
+  await page.getByRole("button", { name: /Rae/ }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "Calibration" })).toBeVisible();
 });
 
 test("validates project details, allows another product, and keeps role names local to their project", async ({ page }) => {
@@ -188,7 +191,6 @@ test("upgrades existing browser data and keeps original standalone resumes and s
   await page.getByRole("link", { name: "Earlier standalone screening", exact: true }).click();
   await expect(page.getByText("1 / 400 resumes")).toBeVisible();
   await page.getByRole("button", { name: "Review process" }).click();
-  await page.getByRole("button", { name: "Run evaluation" }).click();
   await expectTop(page, "Avery");
   await page.getByRole("button", { name: /Avery/ }).click();
   const download = page.waitForEvent("download");

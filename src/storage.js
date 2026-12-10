@@ -74,12 +74,27 @@ export const saveRole = (role) => transaction(["roles"], "readwrite", tx => tx.o
 export const getFile = (id) => transaction(["files"], "readonly", tx => tx.objectStore("files").get(id));
 export const getFiles = (projectId) => transaction(["files"], "readonly", tx => tx.objectStore("files").index("projectId").getAll(projectId));
 
-export function saveProject(project, newFiles = [], removedIds = []) {
+export function saveProject(project, newFiles = [], removedIds = [], expectedUpdatedAt) {
+  let changed = false;
   return transaction(["projects", "files"], "readwrite", tx => {
-    tx.objectStore("projects").put(project);
-    const files = tx.objectStore("files");
-    removedIds.forEach(id => files.delete(id));
-    newFiles.forEach(file => files.put({ ...file, projectId: project.id }));
+    const projects = tx.objectStore("projects");
+    const write = () => {
+      projects.put(project);
+      const files = tx.objectStore("files");
+      removedIds.forEach(id => files.delete(id));
+      newFiles.forEach(file => files.put({ ...file, projectId: project.id }));
+    };
+    if (expectedUpdatedAt === undefined) {
+      write();
+      return;
+    }
+    const request = projects.get(project.id);
+    request.onsuccess = () => {
+      changed = request.result?.updatedAt !== expectedUpdatedAt;
+      if (!changed) write();
+    };
+  }).then(() => {
+    if (changed) throw new Error("This screening changed in another tab. Reload to continue.");
   });
 }
 

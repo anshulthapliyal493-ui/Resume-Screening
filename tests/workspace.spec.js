@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { docx, file, legacyDoc, pdf } from "./fixtures.mjs";
+import { docx, file, legacyDoc, mockGeminiScreening, pdf, scoredReview } from "./fixtures.mjs";
 
 const roleText = "We are hiring a research specialist to conduct user research, interviews, and analytics. The role requires stakeholder communication and documentation.";
 
@@ -10,10 +10,9 @@ async function sampleUploadStep(page) {
   await page.getByRole("button", { name: "Continue to resumes" }).click();
 }
 
-async function run(page) {
+async function run(page, timeout = 5000) {
   await page.getByRole("button", { name: "Review process" }).click();
-  await page.getByRole("button", { name: "Run evaluation" }).click();
-  await expect(page).toHaveURL(/\/report$/);
+  await expect(page).toHaveURL(/\/report$/, { timeout });
 }
 
 async function imageFixture(page, mimeType, secondLine) {
@@ -184,6 +183,9 @@ test("reuses a Gemini key on future visits and lets the reviewer replace or remo
 });
 
 test("persists a real process and its resume across a reload, revises, reruns and deletes it", async ({ page }) => {
+  const requests = await mockGeminiScreening(page, input => ({
+    review: scoredReview(input, "Gemini evidence saved with the screening."),
+  }), { savedKey: false });
   await page.goto("/#/workspace/new");
   await page.getByRole("button", { name: "Continue to scorecard" }).click();
   await expect(page.getByRole("alert")).toContainText("at least 20 characters");
@@ -223,31 +225,21 @@ test("persists a real process and its resume across a reload, revises, reruns an
   await page.getByRole("link", { name: "All processes" }).click();
   await page.getByRole("link", { name: "Research lead", exact: true }).click();
   await expect(page.getByLabel("Candidate name 1")).toHaveValue("Alex René Perez");
-  await run(page);
-  await expect(page.locator(".shortlist-list")).toContainText("Alex René Perez");
-  await page.reload();
-  let reviewInput;
-  await page.route("https://generativelanguage.googleapis.com/**", async route => {
-    reviewInput = JSON.parse(route.request().postDataJSON().contents[0].parts[0].text);
-    await route.fulfill({
-      json: {
-        candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({
-          summary: "Found evidence after reloading the saved screening.",
-          criteria: reviewInput.criteria.map(({ criterionId }) => ({
-            criterionId, evidence: [{ quote: "Led user research and interviews", explanation: "Describes research work." }], verify: [],
-          })),
-        }) }] } }],
-      },
-    });
-  });
-  await page.getByRole("button", { name: /Alex René Perez/ }).click();
-  await page.getByRole("button", { name: "Review evidence with Gemini" }).click();
+  await page.getByRole("button", { name: "Review process" }).click();
+  await expect(page.getByLabel("Gemini API key")).toBeVisible();
+  expect(requests).toHaveLength(0);
   await page.getByLabel("Gemini API key").fill("test-key");
-  await page.getByRole("button", { name: "Send resume for review" }).click();
-  await expect(page.getByText("Found evidence after reloading the saved screening.")).toBeVisible();
-  expect(reviewInput.resumeText.trim()).toBe(fullText);
-  expect(reviewInput.jobDescription).toBe(roleText);
-  await page.getByRole("button", { name: "Back to scorecard" }).click();
+  await page.getByRole("button", { name: "Start Gemini review" }).click();
+  await expect(page).toHaveURL(/\/report$/);
+  await expect(page.locator(".shortlist-list")).toContainText("Alex René Perez");
+  expect(requests).toHaveLength(1);
+  expect(requests[0].apiKey).toBe("test-key");
+  expect(requests[0].resumeText.trim()).toBe(fullText);
+  expect(requests[0].jobDescription).toBe(roleText);
+  await page.reload();
+  await page.getByRole("button", { name: /Alex René Perez/ }).click();
+  await expect(page.getByText("Gemini evidence saved with the screening.")).toBeVisible();
+  expect(requests).toHaveLength(1);
   const resume = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download resume" }).click();
   expect((await resume).suggestedFilename()).toBe("Alex-Perez.txt");
@@ -271,7 +263,45 @@ test("persists a real process and its resume across a reload, revises, reruns an
   await expect(page.getByRole("heading", { name: "Process unavailable" })).toBeVisible();
 });
 
+test("starts Gemini from Review process and resumes a batch after a quota error", async ({ page }) => {
+  const requests = await mockGeminiScreening(page, (input, attempt) => {
+    if (attempt === 2) return { status: 429 };
+    const first = input.resumeText.includes("pilot sessions");
+    return {
+      review: {
+        summary: first ? "Gemini identified evidence of evaluation work." : "Gemini found no supporting evidence.",
+        criteria: input.criteria.map(({ criterionId }) => ({
+          criterionId, score: first ? 4 : 0, matchedTermIds: [],
+          evidence: first ? [{ quote: "Ran pilot sessions.", explanation: "Describes structured evaluation." }] : [],
+          verify: [],
+        })),
+      },
+    };
+  });
+  await sampleUploadStep(page);
+  await page.locator("#resume-files").setInputFiles([
+    file("First.txt", "Ran pilot sessions."),
+    file("Second.txt", "Figma and user research."),
+  ]);
+  await expect(page.getByText("2 / 400 resumes")).toBeVisible();
+  await page.getByRole("button", { name: "Review process" }).click();
+  await expect(page.getByRole("alert")).toContainText("quota limit");
+  await expect(page).not.toHaveURL(/\/report$/);
+  expect(requests).toHaveLength(2);
+  await page.reload();
+  await expect(page.getByText("1 of 2 resume reviews saved.")).toBeVisible();
+  expect(requests).toHaveLength(2);
+  await page.getByRole("button", { name: "Resume Gemini review" }).click();
+  await expect(page).toHaveURL(/\/report$/);
+  expect(requests.map(input => input.resumeText.trim())).toEqual(["Ran pilot sessions.", "Figma and user research.", "Figma and user research."]);
+  await expect(page.locator(".shortlist-list li").first()).toContainText("First");
+  await expect(page.locator(".shortlist-list li").first()).toContainText("4.00");
+  await page.getByRole("button", { name: /First/ }).click();
+  await expect(page.getByText("Gemini identified evidence of evaluation work.")).toBeVisible();
+});
+
 test("reads DOCX job postings and DOC, PDF and TXT resumes, and detects Spanish", async ({ page }) => {
+  await mockGeminiScreening(page);
   const job = await docx("Buscamos una persona con experiencia en investigación de usuarios, gestión de proyectos, comunicación y documentación.");
   await page.goto("/#/workspace/new");
   await page.locator("#job-file").setInputFiles(file("Investigador.docx", job, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
@@ -294,7 +324,7 @@ test("reads DOCX job postings and DOC, PDF and TXT resumes, and detects Spanish"
   await expect(page.getByText("4 / 400 resumes")).toBeVisible();
   await expect(page.locator(".upload-errors")).toContainText("Damaged.pdf");
   await run(page);
-  await expect(page.getByRole("heading", { name: "Preselección de entrevistas" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Comparación de evaluaciones" })).toBeVisible();
   await page.getByRole("button", { name: "Clasificación completa" }).click();
   await expect(page.getByRole("row")).toHaveCount(5);
   await page.getByRole("button", { name: "Ver Gabriel" }).click();
@@ -302,6 +332,7 @@ test("reads DOCX job postings and DOC, PDF and TXT resumes, and detects Spanish"
 });
 
 test("recognizes JPG, PNG and image-only PDF content locally", async ({ page }) => {
+  const screeningRequests = await mockGeminiScreening(page);
   await sampleUploadStep(page);
   const jpg = await imageFixture(page, "image/jpeg", "Product metrics and mentoring");
   const png = await imageFixture(page, "image/png", "Usability testing and interviews");
@@ -314,22 +345,25 @@ test("recognizes JPG, PNG and image-only PDF content locally", async ({ page }) 
     file("Owen.pdf", scan, "application/pdf"),
   ]);
   await expect(page.getByText("3 / 400 resumes")).toBeVisible({ timeout: 40_000 });
+  expect(screeningRequests).toHaveLength(0);
+  expect(requests.every(url => url.startsWith("http://127.0.0.1:4173/") || url.startsWith("blob:"))).toBe(true);
   await run(page);
+  expect(screeningRequests).toHaveLength(3);
   for (const name of ["Jackson", "Paula", "Owen"]) {
     await page.getByRole("button", { name: new RegExp(name) }).click();
     await expect(page.getByRole("dialog").getByText(/Matched terms:.*Figma/i).first()).toBeVisible();
     await page.keyboard.press("Escape");
   }
-  expect(requests.every(url => url.startsWith("http://127.0.0.1:4173/") || url.startsWith("blob:"))).toBe(true);
 });
 
 test("accepts 400 resumes and skips the 401st file", async ({ page }) => {
+  await mockGeminiScreening(page);
   await sampleUploadStep(page);
   await page.locator("#resume-files").setInputFiles(Array.from({ length: 401 }, (_, index) =>
     file(`Applicant-${index + 1}.txt`, `Figma, user research and prototyping. Candidate ${index + 1}.`)));
   await expect(page.getByText("400 / 400 resumes")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".upload-errors")).toContainText("1 remaining file was skipped");
-  await run(page);
+  await run(page, 40_000);
   await page.getByRole("button", { name: "Full ranking" }).click();
   await expect(page.getByRole("row")).toHaveCount(401);
   await page.getByRole("searchbox", { name: "Search candidates" }).fill("Applicant 401");
@@ -337,6 +371,7 @@ test("accepts 400 resumes and skips the 401st file", async ({ page }) => {
 });
 
 test("supports mobile navigation and drag-and-drop without horizontal overflow", async ({ page }) => {
+  await mockGeminiScreening(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/about");
   await page.setViewportSize({ width: 320, height: 720 });

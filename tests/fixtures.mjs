@@ -50,3 +50,33 @@ export async function pdf(value, image) {
 export function file(name, content, mimeType = "text/plain") {
   return { name, mimeType, buffer: Buffer.isBuffer(content) ? content : Buffer.from(content) };
 }
+
+export function scoredReview({ criteria, resumeText }, summary = "Gemini reviewed this resume.") {
+  return {
+    summary,
+    criteria: criteria.map(({ criterionId, evidenceTerms }) => {
+      const matchedTermIds = evidenceTerms.filter(({ term }) => resumeText.toLowerCase().includes(term.toLowerCase())).map(({ termId }) => termId);
+      const evidence = matchedTermIds.length ? [{ quote: resumeText.trim().slice(0, 150), explanation: "Supports the scorecard." }] : [];
+      return { criterionId, score: evidence.length ? 5 : 0, matchedTermIds, evidence, verify: [] };
+    }),
+  };
+}
+
+export async function mockGeminiScreening(page, respond = input => ({ review: scoredReview(input) }), { savedKey = true } = {}) {
+  if (savedKey) await page.addInitScript(() => localStorage.setItem("fieldnote-screening:gemini-api-key", "test-key"));
+  const requests = [];
+  await page.route("https://generativelanguage.googleapis.com/**", async route => {
+    const body = route.request().postDataJSON();
+    const input = JSON.parse(body.contents[0].parts[0].text);
+    requests.push({ ...input, apiKey: route.request().headers()["x-goog-api-key"] });
+    const result = respond(input, requests.length);
+    if (result.status) {
+      await route.fulfill({ status: result.status, json: result.json ?? {} });
+      return;
+    }
+    await route.fulfill({
+      json: { candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(result.review) }] } }] },
+    });
+  });
+  return requests;
+}

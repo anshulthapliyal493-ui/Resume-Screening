@@ -131,25 +131,34 @@ export function findEvidence(text, term) {
   return `${start ? "…" : ""}${words.slice(start, end).join(" ")}${end < words.length ? "…" : ""}`;
 }
 
+export function weightedCandidate({ id, name, filename, sample }, dimensions) {
+  const score = dimensions.reduce((total, dimension) => total + dimension.score * dimension.weight / 100, 0);
+  return { id, name, filename, sample: Boolean(sample), score: Math.round(score * 100) / 100, dimensions };
+}
+
+export function rankCandidates(candidates, language = "en") {
+  return [...candidates].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, language) || a.id.localeCompare(b.id))
+    .map((candidate, index) => ({ ...candidate, rank: index + 1 }));
+}
+
 export function evaluate(role, criteria, resumes) {
   const error = validateCriteria(criteria, role.language);
   if (error) throw new Error(error);
   if (!resumes.length || resumes.length > MAX_RESUMES) throw new Error(localText(role.language, "Add between 1 and 400 resumes.", "Añade entre 1 y 400 currículums."));
-  return resumes.map(({ id, name, filename, text, sample }) => {
-    const normalized = normalize(text);
+  const candidates = resumes.map(resume => {
+    const normalized = normalize(resume.text);
     const dimensions = criteria.map(({ name, terms, weight }) => {
       const targets = termsFrom(terms);
       const found = targets.filter(term => containsTerm(normalized, term));
       return {
         name, weight: Number(weight), score: Math.round(500 * found.length / targets.length) / 100,
         found, missing: targets.filter(term => !found.includes(term)),
-        evidence: [...new Set(found.map(term => findEvidence(text, term)).filter(Boolean))].slice(0, 4),
+        evidence: [...new Set(found.map(term => findEvidence(resume.text, term)).filter(Boolean))].slice(0, 4),
       };
     });
-    const score = dimensions.reduce((total, dimension) => total + dimension.score * dimension.weight / 100, 0);
-    return { id, name, filename, sample: Boolean(sample), score: Math.round(score * 100) / 100, dimensions };
-  }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, role.language || "en") || a.id.localeCompare(b.id))
-    .map((candidate, index) => ({ ...candidate, rank: index + 1 }));
+    return weightedCandidate(resume, dimensions);
+  });
+  return rankCandidates(candidates, role.language || "en");
 }
 
 export function comparison(candidate, language = "en") {

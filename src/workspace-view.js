@@ -11,7 +11,7 @@ export function shell(content, isExample = false) {
     <header class="app-sidebar">
       <a class="sidebar-brand" href="#/workspace" aria-label="Fieldnote home">${brand()}</a>
       <nav aria-label="Workspace navigation"><a href="#/workspace" ${isExample ? "" : 'aria-current="location"'}>${icon("folder", 18)} <span>Workspace</span></a><a href="#/example" ${isExample ? 'aria-current="location"' : ""}>${icon("chart", 18)} <span>Example</span></a></nav>
-      <div class="sidebar-footer"><a href="#/privacy" aria-label="Privacy">${icon("lock", 16)} <span>Privacy</span></a><span class="local-label">Files stay in this browser</span></div>
+      <div class="sidebar-footer"><a href="#/privacy" aria-label="Privacy">${icon("lock", 16)} <span>Privacy</span></a><span class="local-label">Original files stay in this browser</span></div>
     </header>
     <main id="workspace-main" class="workspace-main">${content}</main>
     <dialog id="modal" class="modal"><div id="modal-content"></div></dialog><div class="toast-area" id="toast-area" role="status" aria-live="polite"></div></div>`;
@@ -64,30 +64,42 @@ function resumes(project, busy, uploadNotice) {
     <div class="inline-settings file-heading"><strong>${project.resumes.length} / ${MAX_RESUMES} resumes</strong><button class="button btn-text" type="button" data-action="sample-resumes" ${busy || project.resumes.some(item => item.sample) ? "disabled" : ""}>${icon("file", 16)} Add sample resumes</button></div>
     ${uploadNotice.length ? `<ul class="upload-errors">${uploadNotice.map(message => `<li>${h(message)}</li>`).join("")}</ul>` : ""}
     ${project.resumes.length ? `<ul class="resume-list">${project.resumes.map((item, index) => `<li><span class="process-icon">${icon("file", 17)}</span><div><label class="sr-only" for="resume-${index}">Candidate name ${index + 1}</label><input id="resume-${index}" name="resumeName" data-index="${index}" maxlength="100" value="${h(item.name)}" ${busy ? "disabled" : ""}><small>${h(item.filename)}</small></div><button type="button" class="icon-button subtle" aria-label="Remove ${h(item.filename)}" data-action="remove-resume" data-id="${h(item.id)}" ${busy ? "disabled" : ""}>${icon("x", 18)}</button></li>`).join("")}</ul>` : ""}
+    <p class="info-line">${icon("file", 17)} Review process sends the resume text, job description, and scorecard to Google Gemini. Use an approved, billed Gemini project for real resumes.</p>
   `;
 }
 
-function review(project) {
-  return `<h2>Review and evaluate</h2><p class="panel-description">Check the role, scorecard, and resumes before running the evaluation.</p>
+function review(project, busy, hasGeminiKey) {
+  const completed = project.geminiDraft?.length ?? 0;
+  const keyField = hasGeminiKey
+    ? `<button class="button btn-text" type="button" data-action="forget-batch-key">Remove saved key</button>`
+    : `<label class="field">Gemini API key<input name="apiKey" type="password" autocomplete="off" spellcheck="false" required></label>
+       <p class="ai-review-note">Enter your key to send this batch to Gemini. Fieldnote remembers it in this browser for future reviews.</p>`;
+  return `<h2>Gemini review</h2><p class="panel-description">Gemini reviews each resume against the scorecard and provides scores and supporting evidence for a human reviewer.</p>
     <dl class="review-data"><div><dt>Role</dt><dd>${h(project.title)}</dd></div><div><dt>Resumes</dt><dd>${project.resumes.length}</dd></div><div><dt>Report language</dt><dd>${project.language === "es" ? "Español" : "English"}</dd></div></dl>
-    <div class="review-criteria"><h3>Criterion weights</h3><ul>${project.criteria.map(item => `<li><span>${h(item.name)}</span><strong>${h(item.weight)}%</strong></li>`).join("")}</ul></div><p class="info-line">${icon("lock", 17)} This evaluation runs in your browser. Afterward, open a candidate’s scorecard for an optional Gemini evidence review.</p>`;
+    <div class="review-criteria"><h3>Criterion weights</h3><ul>${project.criteria.map(item => `<li><span>${h(item.name)}</span><strong>${h(item.weight)}%</strong></li>`).join("")}</ul></div>
+    ${completed && !busy ? `<p class="info-line">${completed} of ${project.resumes.length} resume reviews saved.</p>` : ""}
+    ${busy ? "" : keyField}`;
 }
 
 export function wizard(project, busy, progress, uploadNotice, context) {
   const step = project.step;
-  const { scope, isRoleSetup = false } = context;
+  const { scope, isRoleSetup = false, hasGeminiKey } = context;
   const firstStep = project.roleId ? 2 : 0;
   const lastStep = isRoleSetup ? 1 : 3;
   const stepList = steps.slice(firstStep, lastStep + 1);
-  const panel = [() => posting(project, busy, isRoleSetup), () => scorecard(project, isRoleSetup), () => resumes(project, busy, uploadNotice), () => review(project)][step]();
+  const panel = [() => posting(project, busy, isRoleSetup), () => scorecard(project, isRoleSetup), () => resumes(project, busy, uploadNotice), () => review(project, busy, hasGeminiKey)][step]();
   const heading = isRoleSetup ? scope.role ? "Edit role" : "Add a role" : project.title || "New process";
+  const reviewLabel = project.geminiDraft?.length ? "Resume Gemini review" : "Start Gemini review";
+  const backButton = step > firstStep
+    ? `<button type="button" class="button btn-outline" data-action="step-to" data-step="${step - 1}" ${busy ? "disabled" : ""}>${icon("back", 17)} Back</button>`
+    : "<span></span>";
   return shell(`<a class="breadcrumbs" href="${h(scope?.backPath ?? "#/workspace")}">${icon("back", 17)} ${h(scope?.backLabel ?? "All processes")}</a>
     <div class="workspace-heading compact"><div><h1>${h(heading)}</h1>${scope ? `<p>${h(scope.project.name)} · ${h(scope.project.products.join(" + "))}</p>` : ""}</div>${isRoleSetup ? "" : pill("Draft")}</div>
     <div class="wizard-layout"><nav aria-label="Screening steps"><ol class="wizard-steps">${stepList.map((item, position) => { const index = firstStep + position; return `<li class="${index === step ? "current" : index < step ? "done" : ""}"><button type="button" data-action="step-to" data-step="${index}" ${index === step ? 'aria-current="step"' : ""} ${index >= step || busy ? "disabled" : ""}><span>${icon(index < step ? "check" : stepIcons[index], 15)}</span><span>${item}</span></button></li>`; }).join("")}</ol></nav>
       <form class="workspace-panel wizard-panel" id="wizard-form" novalidate>${project.roleId ? `<p class="role-scorecard-note">${icon("sliders", 16)} Using the saved ${h(project.title)} scorecard.</p>` : ""}${panel}
        <p class="form-message" id="form-message" role="alert" hidden></p>
        <p class="progress-message" id="progress-message" role="status" ${progress ? "" : "hidden"}>${h(progress)}</p>
-       <div class="wizard-actions">${step > firstStep ? `<button type="button" class="button btn-outline" data-action="step-to" data-step="${step - 1}" ${busy ? "disabled" : ""}>${icon("back", 17)} Back</button>` : "<span></span>"}<button type="submit" class="button btn-primary" ${busy ? "disabled" : ""}>${isRoleSetup && step === 1 ? "Save role" : ["Continue to scorecard", "Continue to resumes", "Review process", "Run evaluation"][step]} ${icon(step === 3 ? "play" : "arrow", 17)}</button></div>
+       <div class="wizard-actions">${busy && step === 3 ? '<button type="button" class="button btn-outline" data-action="pause-gemini-batch">Pause review</button>' : backButton}<button type="submit" class="button btn-primary" ${busy ? "disabled" : ""}>${isRoleSetup && step === 1 ? "Save role" : ["Continue to scorecard", "Continue to resumes", "Review process", busy ? "Reviewing with Gemini" : reviewLabel][step]} ${icon(step === 3 ? "play" : "arrow", 17)}</button></div>
       </form></div>`);
 }
 
@@ -118,7 +130,8 @@ function radar(criteria, results, t) {
 
 function shortlist(project, t) {
   const leading = project.results.slice(0, 3);
-  return `<div class="shortlist-layout"><div><h2>${t("Interview shortlist", "Preselección de entrevistas")}</h2><p class="panel-description">${t("Top scores based on the weights in your scorecard.", "Las mejores puntuaciones según los pesos de tu evaluación.")}</p><ul class="shortlist-list">${leading.map((candidate, index) => `<li><button data-action="candidate" data-id="${h(candidate.id)}"><span class="position">${String(candidate.rank).padStart(2, "0")}</span>${avatar(candidate.name, index)}<strong>${h(candidate.name)}</strong><span class="candidate-score">${score(candidate.score)} <small>/ 5</small></span>${icon("chevron", 16)}</button></li>`).join("")}</ul></div>${radar(project.criteria, leading, t)}</div>`;
+  const heading = leading[0]?.geminiSummary === undefined ? t("Interview shortlist", "Preselección de entrevistas") : t("Scorecard comparison", "Comparación de evaluaciones");
+  return `<div class="shortlist-layout"><div><h2>${heading}</h2><p class="panel-description">${t("Top scores based on the weights in your scorecard.", "Las mejores puntuaciones según los pesos de tu evaluación.")}</p><ul class="shortlist-list">${leading.map((candidate, index) => `<li><button data-action="candidate" data-id="${h(candidate.id)}"><span class="position">${String(candidate.rank).padStart(2, "0")}</span>${avatar(candidate.name, index)}<strong>${h(candidate.name)}</strong><span class="candidate-score">${score(candidate.score)} <small>/ 5</small></span>${icon("chevron", 16)}</button></li>`).join("")}</ul></div>${radar(project.criteria, leading, t)}</div>`;
 }
 
 export function rankingTable(project, query, order, t) {
@@ -144,23 +157,27 @@ function interview(project, t) {
 
 export function report(project, panel, query, order, isSample, scope) {
   const t = reportText(project.language);
-  const tabs = [t("Shortlist", "Preselección"), t("Full ranking", "Clasificación completa"), t("Interview guide", "Guía de entrevistas")];
+  const isGemini = project.results[0]?.geminiSummary !== undefined;
+  const tabs = [isGemini ? t("Top scores", "Puntuaciones más altas") : t("Shortlist", "Preselección"), t("Full ranking", "Clasificación completa"), t("Interview guide", "Guía de entrevistas")];
   const body = panel === 0 ? shortlist(project, t) : panel === 2 ? interview(project, t) : `<div class="report-tools"><div><h2>${t("Full ranking", "Clasificación completa")}</h2><p class="panel-description">${t("Open a candidate’s scorecard to review evidence and download the original resume.", "Abre la evaluación de un candidato para revisar la evidencia y descargar su currículum.")}</p></div><div class="ranking-filters"><label class="search-box">${icon("search", 17)}<input type="search" id="candidate-search" aria-label="${t("Search candidates", "Buscar candidatos")}" placeholder="${t("Search candidates", "Buscar candidatos")}" value="${h(query)}"></label><select id="candidate-order" aria-label="${t("Sort candidates", "Ordenar candidatos")}"><option value="desc" ${order === "desc" ? "selected" : ""}>${t("Highest score", "Mayor puntuación")}</option><option value="asc" ${order === "asc" ? "selected" : ""}>${t("Lowest score", "Menor puntuación")}</option><option value="name" ${order === "name" ? "selected" : ""}>${t("Name", "Nombre")}</option></select></div></div><div id="ranking-results">${rankingTable(project, query, order, t)}</div>`;
   return shell(`<div lang="${h(project.language)}"><a class="breadcrumbs" href="${h(scope?.backPath ?? "#/workspace")}">${icon("back", 17)} ${scope ? h(scope.backLabel) : t("All processes", "Todos los procesos")}</a>
-    <div class="workspace-heading compact"><div>${isSample ? `<span class="report-label">Sample report</span>` : ""}<h1>${h(project.title)}</h1><p>${scope ? `${h(scope.project.name)} · ` : ""}${countLabel(project.results.length, t)} · ${project.criteria.length} ${t("criteria", "criterios")}</p></div>
+    <div class="workspace-heading compact"><div>${isSample ? `<span class="report-label">Sample report</span>` : ""}${isGemini ? `<span class="report-label">${t("Reviewed by Gemini", "Revisado por Gemini")}</span>` : ""}<h1>${h(project.title)}</h1><p>${scope ? `${h(scope.project.name)} · ` : ""}${countLabel(project.results.length, t)} · ${project.criteria.length} ${t("criteria", "criterios")}</p></div>
     <div class="report-actions">${isSample ? "" : `<button class="button btn-outline" data-action="confirm-revise">${icon("edit", 16)} ${project.roleId ? t("Revise batch", "Editar lote") : t("Revise process", "Editar proceso")}</button>`}<button class="button btn-primary" data-action="download-csv">${icon("download", 17)} ${t("Export CSV", "Exportar CSV")}</button></div></div>
     <div class="workspace-panel report-panel"><nav class="report-tabs" aria-label="${t("Report views", "Secciones del informe")}">${tabs.map((tab, index) => `<button data-action="report-tab" data-index="${index}" class="${panel === index ? "active" : ""}" aria-pressed="${panel === index}">${icon(["trophy", "list", "file"][index], 17)} ${tab}</button>`).join("")}</nav><section class="report-content">${body}</section></div>
-    <p class="info-line">${icon("check", 17)} ${t("Review the original resumes before making a hiring decision.", "Revisa los currículums originales antes de tomar una decisión.")}</p></div>`, isSample);
+    <p class="info-line">${icon("check", 17)} ${isGemini ? t("Verify Gemini’s evidence against the original resumes before making a hiring decision.", "Verifica la evidencia de Gemini con los currículums originales antes de tomar una decisión.") : t("Review the original resumes before making a hiring decision.", "Revisa los currículums originales antes de tomar una decisión.")}</p></div>`, isSample);
 }
 
 export function candidateDetails(project, candidate) {
   const t = reportText(project.language);
+  const isGemini = candidate.geminiSummary !== undefined;
   return `<div lang="${h(project.language)}"><div class="modal-head"><div class="candidate-title">${avatar(candidate.name, candidate.rank - 1)}<div><p class="eyebrow">${t("CANDIDATE SCORECARD", "EVALUACIÓN DEL CANDIDATO")}</p><h2>${h(candidate.name)}</h2></div></div><button class="icon-button subtle" data-action="close-dialog" aria-label="${t("Close", "Cerrar")}">${icon("x", 21)}</button></div>
     <div class="candidate-meta"><span>${pill(`${t("Rank", "Posición")} ${candidate.rank}`, "pill-green")} <strong>${score(candidate.score)} / 5</strong></span><button class="button btn-outline" data-action="download-resume" data-id="${h(candidate.id)}">${icon("download", 17)} ${t("Download resume", "Descargar currículum")}</button></div>
-    <button class="button btn-outline" data-action="gemini-assist" data-id="${h(candidate.id)}">${t("Review evidence with Gemini", "Revisar evidencia con Gemini")}</button>
+    ${isGemini ? `<p class="eyebrow">${t("GEMINI EVIDENCE NOTES", "NOTAS DE EVIDENCIA DE GEMINI")}</p><p>${h(candidate.geminiSummary)}</p>`
+      : `<button class="button btn-outline" data-action="gemini-assist" data-id="${h(candidate.id)}">${t("Review evidence with Gemini", "Revisar evidencia con Gemini")}</button>`}
     <ul class="dimension-list">${candidate.dimensions.map(dimension => `<li><div><h3>${h(dimension.name)}</h3><strong>${score(dimension.score)} / 5</strong></div><small>${dimension.weight}% ${t("weight", "de peso")}</small>
       <p>${dimension.found.length ? `${t("Matched terms", "Términos encontrados")}: ${h(dimension.found.join(", "))}` : t("No matching evidence terms found.", "No se encontraron términos de evidencia.")}</p>
-      ${dimension.evidence.map(excerpt => `<blockquote>${h(excerpt)}</blockquote>`).join("")}</li>`).join("")}</ul></div>`;
+      ${dimension.evidence.map((excerpt, index) => `<blockquote>${h(excerpt)}${dimension.explanations?.[index] ? `<br><small>${h(dimension.explanations[index])}</small>` : ""}</blockquote>`).join("")}
+      ${dimension.verify?.length ? `<p><strong>${t("Points to verify", "Puntos por verificar")}</strong> ${h(dimension.verify.join(" · "))}</p>` : ""}</li>`).join("")}</ul></div>`;
 }
 
 export function geminiReviewForm(project, candidate, { hasKey, message = "" }) {
